@@ -32,6 +32,7 @@ import {
 import { useAuth } from "../../context/AuthContext";
 import { downloadCandidateDocument, fileToDataUrl } from "../../utils/candidateDocumentUtils";
 import ConfirmDialog from "../../components/ConfirmDialog";
+import { usePersistentTab } from "../../hooks/usePersistentTab";
 
 /* ─────────────────────────────────────────────
    CONSTANTS & PIPELINE STAGES
@@ -103,7 +104,7 @@ export const Hire = ({ initialTab }) => {
     const [loading, setLoading] = useState(true);
 
     // Active Top Tab
-    const [activeTab, setActiveTab] = useState(isAiRoute ? "search-by-ai" : "dashboard");
+    const [activeTab, setActiveTab] = usePersistentTab("tab_hire", isAiRoute ? "search-by-ai" : "dashboard");
 
     useEffect(() => {
         if (location.pathname.includes("search-by-ai") || initialTab === "search-by-ai") {

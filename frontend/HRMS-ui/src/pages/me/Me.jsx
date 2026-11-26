@@ -52,6 +52,7 @@ import { useAuth } from "../../context/AuthContext";
 import { Avatar } from "../../components/SharedComponents";
 import { isManagementUser } from "../../utils/roleUtils";
 import ConfirmDialog from "../../components/ConfirmDialog";
+import { usePersistentTab } from "../../hooks/usePersistentTab";
 
 /* ──────────────────────────────────────────�/* ─────────────────────────────────────────────
    ATTENDANCE TAB COMPONENTS (ENTERPRISE THEME BLUE UI)
@@ -3901,7 +3902,7 @@ const LogAuditModal = ({ isOpen, onClose, row, todayAttendance, historyList = []
 ───────────────────────────────────────────── */
 const AttendanceLogsAndRequestsHub = ({ todayAttendance }) => {
     const { user } = useAuth();
-    const [subTab, setSubTab] = useState("Log");
+    const [subTab, setSubTab] = usePersistentTab("subtab_me_attendance", "Log");
     const [is24Hour, setIs24Hour] = useState(false);
     const [activePeriod, setActivePeriod] = useState("30");
     const [searchQuery, setSearchQuery] = useState("");
@@ -4867,7 +4868,7 @@ const Me = () => {
     const { user, refreshUser } = useAuth();
     const location = useLocation();
     const isMgmt = isManagementUser(user);
-    const [activeTab, setActiveTab] = useState(isMgmt ? "Performance" : "Attendance");
+    const [activeTab, setActiveTab] = usePersistentTab("tab_me", isMgmt ? "Performance" : "Attendance");
 
     useEffect(() => {
         if (isMgmt && (activeTab === "Attendance" || activeTab === "Leave")) {

@@ -70,6 +70,11 @@ function RouteErrorBoundary() {
     );
 }
 
+function RootRedirect() {
+    const lastRoute = typeof window !== "undefined" ? sessionStorage.getItem("last_active_route") : null;
+    return <Navigate to={lastRoute && lastRoute !== "/" ? lastRoute : "/dashboard"} replace />;
+}
+
 const router = createBrowserRouter([
     {
         path: "/login",
@@ -93,7 +98,7 @@ const router = createBrowserRouter([
     },
     {
         path: "/",
-        element: <Navigate to="/dashboard" replace />,
+        element: <RootRedirect />,
     },
     {
         path: "/",

@@ -15,6 +15,7 @@ import {
     deleteDocument
 } from "../../services/document.service";
 import { Avatar, SkeletonLoader, EmptyState, SearchBar } from "../../components/SharedComponents";
+import { usePersistentTab } from "../../hooks/usePersistentTab";
 
 // Helper to format file sizes
 const formatBytes = (bytes, decimals = 2) => {
@@ -52,7 +53,7 @@ export const Documents = () => {
     const showEmployeeDocsTab = isHrOrAdmin;
 
     // Tab & Filtration States
-    const [activeTab, setActiveTab] = useState("company"); // "company" or "employee"
+    const [activeTab, setActiveTab] = usePersistentTab("tab_documents", "company"); // "company" or "employee"
 
     useEffect(() => {
         if (location.state?.activeTab) {

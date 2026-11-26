@@ -21,6 +21,7 @@ import {
     deleteOffboardingRecord
 } from "../../services/offboarding-onboarding.service";
 import { getManagers, getDepartments } from "../../services/employee.service";
+import { usePersistentTab } from "../../hooks/usePersistentTab";
 
 /* ─────────────────────────────────────────────
    CONSTANTS & HELPERS
@@ -68,7 +69,7 @@ const selectCls = `${inputCls} cursor-pointer appearance-none`;
    MAIN COMPONENT
 ───────────────────────────────────────────── */
 const OffboardingOnboarding = () => {
-    const [activeTab, setActiveTab] = useState("onboarding"); // "onboarding" | "offboarding"
+    const [activeTab, setActiveTab] = usePersistentTab("tab_onboarding", "onboarding"); // "onboarding" | "offboarding"
     const [viewMode, setViewMode] = useState("list");
     const [loading, setLoading] = useState(true);
 

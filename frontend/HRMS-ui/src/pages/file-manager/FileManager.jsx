@@ -13,9 +13,11 @@ import {
     getFiles,
     getFolders,
     createFolder,
+    renameFolder,
     deleteFolder,
     getStorageStats,
     uploadFiles,
+    updateFile,
     deleteFile
 } from "../../services/file.service";
 
@@ -112,6 +114,11 @@ const FileManager = () => {
     const [deleteTargetFolder, setDeleteTargetFolder] = useState(null);
     const [folderContainsMediaAlert, setFolderContainsMediaAlert] = useState(null);
     const [deletingFolder, setDeletingFolder] = useState(false);
+
+    // Rename states
+    const [renameTarget, setRenameTarget] = useState(null); // { type: 'folder' | 'file', item, extension }
+    const [renameValue, setRenameValue] = useState("");
+    const [isRenaming, setIsRenaming] = useState(false);
 
     // Upload state
     const [uploadQueue, setUploadQueue] = useState([]);
@@ -334,11 +341,30 @@ const FileManager = () => {
         }
     };
 
+    // Max file size constant: 50MB
+    const MAX_FILE_SIZE = 50 * 1024 * 1024;
+
+    const processFilesForUpload = (filesList) => {
+        const valid = [];
+        for (const file of filesList) {
+            if (file.size > MAX_FILE_SIZE) {
+                toast.error(`"${file.name}" exceeds maximum 50MB limit.`);
+            } else {
+                valid.push(file);
+            }
+        }
+        return valid;
+    };
+
     // Handle File Input Selection
     const handleFilesSelected = (e) => {
         const selected = Array.from(e.target.files || []);
         if (selected.length === 0) return;
-        setUploadQueue(selected);
+        const valid = processFilesForUpload(selected);
+        if (valid.length > 0) {
+            setUploadQueue((prev) => [...prev, ...valid]);
+        }
+        if (e.target) e.target.value = "";
     };
 
     // Handle Drag & Drop in upload modal
@@ -346,13 +372,94 @@ const FileManager = () => {
         e.preventDefault();
         const dropped = Array.from(e.dataTransfer.files || []);
         if (dropped.length === 0) return;
-        setUploadQueue(dropped);
+        const valid = processFilesForUpload(dropped);
+        if (valid.length > 0) {
+            setUploadQueue((prev) => [...prev, ...valid]);
+        }
+    };
+
+    // Open Rename Modal for Folder
+    const handleOpenRenameFolder = (folder, e) => {
+        if (e) e.stopPropagation();
+        setRenameTarget({
+            type: "folder",
+            item: folder,
+            extension: ""
+        });
+        setRenameValue(folder.name || "");
+    };
+
+    // Open Rename Modal for File
+    const handleOpenRenameFile = (file) => {
+        let ext = "";
+        let base = file.name || "";
+        if (file.extension) {
+            ext = file.extension.startsWith(".") ? file.extension : `.${file.extension}`;
+            if (base.toLowerCase().endsWith(ext.toLowerCase())) {
+                base = base.slice(0, base.length - ext.length);
+            }
+        } else {
+            const lastDot = base.lastIndexOf(".");
+            if (lastDot > 0) {
+                ext = base.substring(lastDot);
+                base = base.substring(0, lastDot);
+            }
+        }
+        setRenameTarget({
+            type: "file",
+            item: file,
+            extension: ext
+        });
+        setRenameValue(base);
+    };
+
+    // Submit Rename for Folder or File
+    const handleRenameSubmit = async (e) => {
+        e.preventDefault();
+        if (!renameTarget || !renameValue.trim()) return;
+        setIsRenaming(true);
+        try {
+            if (renameTarget.type === "folder") {
+                const folderId = renameTarget.item._id || renameTarget.item.name;
+                const res = await renameFolder(folderId, renameValue.trim());
+                if (res.data?.success) {
+                    toast.success(res.data.message || "Folder renamed successfully.");
+                    setRenameTarget(null);
+                    fetchData();
+                } else {
+                    toast.error(res.data?.message || "Failed to rename folder.");
+                }
+            } else {
+                const finalName = renameTarget.extension
+                    ? `${renameValue.trim()}${renameTarget.extension}`
+                    : renameValue.trim();
+                const res = await updateFile(renameTarget.item._id, { name: finalName });
+                if (res.data?.success) {
+                    toast.success(res.data.message || "File renamed successfully.");
+                    setRenameTarget(null);
+                    fetchData();
+                } else {
+                    toast.error(res.data?.message || "Failed to rename file.");
+                }
+            }
+        } catch (err) {
+            console.error("Rename Error:", err);
+            toast.error(err.response?.data?.message || "Failed to rename.");
+        } finally {
+            setIsRenaming(false);
+        }
     };
 
     // Submit Upload into the current folder
     const handleUploadSubmit = async () => {
         if (uploadQueue.length === 0) {
             toast.error("Please select at least one file to upload.");
+            return;
+        }
+
+        const oversized = uploadQueue.find(f => f.size > MAX_FILE_SIZE);
+        if (oversized) {
+            toast.error(`"${oversized.name}" exceeds the maximum 50MB limit.`);
             return;
         }
 
@@ -676,14 +783,24 @@ const FileManager = () => {
                                     </div>
                                 </div>
 
-                                <button
-                                    type="button"
-                                    onClick={(e) => onRequestDeleteFolder(f, e)}
-                                    title={`Delete folder "${f.name}"`}
-                                    className="opacity-0 group-hover:opacity-100 p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-all cursor-pointer shrink-0"
-                                >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                </button>
+                                <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                    <button
+                                        type="button"
+                                        onClick={(e) => handleOpenRenameFolder(f, e)}
+                                        title={`Rename folder "${f.name}"`}
+                                        className="p-1.5 rounded-lg text-slate-400 hover:text-[#2D79C7] hover:bg-blue-50 transition-all cursor-pointer shrink-0"
+                                    >
+                                        <Edit3 className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={(e) => onRequestDeleteFolder(f, e)}
+                                        title={`Delete folder "${f.name}"`}
+                                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-all cursor-pointer shrink-0"
+                                    >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                </div>
                             </div>
                         ))}
                     </div>
@@ -879,6 +996,17 @@ const FileManager = () => {
                                                     <Download className="w-3.5 h-3.5" />
                                                 </button>
 
+                                                {/* Rename only if owner or admin */}
+                                                {(isOwner || user?.role === "global_admin") && (
+                                                    <button
+                                                        onClick={() => handleOpenRenameFile(file)}
+                                                        title="Rename File"
+                                                        className="p-1.5 text-slate-400 hover:text-[#2D79C7] hover:bg-blue-50 rounded-md transition-colors cursor-pointer"
+                                                    >
+                                                        <Edit3 className="w-3.5 h-3.5" />
+                                                    </button>
+                                                )}
+
                                                 {/* Delete only if owner or admin */}
                                                 {(isOwner || user?.role === "global_admin") && (
                                                     <button
@@ -988,6 +1116,15 @@ const FileManager = () => {
                                                         >
                                                             <Download className="w-4 h-4" />
                                                         </button>
+                                                        {(isOwner || user?.role === "global_admin") && (
+                                                            <button
+                                                                onClick={() => handleOpenRenameFile(file)}
+                                                                title="Rename"
+                                                                className="p-1.5 text-slate-400 hover:text-[#2D79C7] hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
+                                                            >
+                                                                <Edit3 className="w-4 h-4" />
+                                                            </button>
+                                                        )}
                                                         {(isOwner || user?.role === "global_admin") && (
                                                             <button
                                                                 onClick={() => setDeleteTargetFile(file)}
@@ -1320,6 +1457,98 @@ const FileManager = () => {
                 cancelText="Cancel"
                 isDestructive={true}
             />
+
+            {/* ── RENAME MODAL (FOLDER & FILE WITH LOCKED EXTENSION) ── */}
+            {renameTarget && (
+                <div 
+                    className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fadeIn select-none"
+                    onClick={(e) => {
+                        if (e.target === e.currentTarget) setRenameTarget(null);
+                    }}
+                >
+                    <div 
+                        className="bg-white rounded-2xl border border-gray-150 shadow-2xl w-full max-w-md overflow-hidden p-6 animate-scaleUp"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="flex items-center justify-between border-b border-gray-100 pb-3 mb-4">
+                            <div className="flex items-center gap-2.5">
+                                <div className="w-8 h-8 rounded-lg bg-blue-50 text-[#2D79C7] flex items-center justify-center">
+                                    {renameTarget.type === "folder" ? <Folder className="w-4 h-4 fill-blue-100" /> : <File className="w-4 h-4" />}
+                                </div>
+                                <h3 className="text-sm font-black text-slate-800">
+                                    {renameTarget.type === "folder" ? "Rename Folder" : "Rename File"}
+                                </h3>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setRenameTarget(null)}
+                                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-gray-100 cursor-pointer"
+                            >
+                                <X className="w-4 h-4" />
+                            </button>
+                        </div>
+
+                        <form onSubmit={handleRenameSubmit} className="space-y-4">
+                            <div>
+                                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                                    {renameTarget.type === "folder" ? "Folder Name" : "File Name"}
+                                </label>
+                                {renameTarget.type === "folder" ? (
+                                    <input
+                                        type="text"
+                                        value={renameValue}
+                                        onChange={(e) => setRenameValue(e.target.value)}
+                                        placeholder="Enter folder name..."
+                                        autoFocus
+                                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-gray-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-[#2D79C7] focus:ring-2 focus:ring-[#2D79C7]/20 transition-all"
+                                    />
+                                ) : (
+                                    <div className="flex items-center bg-slate-50 border border-gray-200 rounded-xl overflow-hidden focus-within:border-[#2D79C7] focus-within:ring-2 focus-within:ring-[#2D79C7]/20 transition-all">
+                                        <input
+                                            type="text"
+                                            value={renameValue}
+                                            onChange={(e) => setRenameValue(e.target.value)}
+                                            placeholder="Enter file name..."
+                                            autoFocus
+                                            className="flex-1 px-3.5 py-2.5 bg-transparent text-xs font-bold text-slate-800 focus:outline-none"
+                                        />
+                                        {renameTarget.extension && (
+                                            <span 
+                                                title="Extension cannot be changed"
+                                                className="px-3 py-2.5 text-xs font-mono font-black text-slate-500 bg-slate-200/80 border-l border-gray-200 select-none shrink-0"
+                                            >
+                                                {renameTarget.extension}
+                                            </span>
+                                        )}
+                                    </div>
+                                )}
+                                {renameTarget.type === "file" && (
+                                    <p className="text-[11px] text-slate-400 mt-1.5 font-medium">
+                                        File extension ({renameTarget.extension || "none"}) is locked to prevent file corruption.
+                                    </p>
+                                )}
+                            </div>
+
+                            <div className="flex items-center justify-end gap-2.5 pt-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setRenameTarget(null)}
+                                    className="px-4 py-2 text-xs font-bold text-slate-600 bg-gray-100 hover:bg-gray-200 rounded-xl transition-all cursor-pointer"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={isRenaming || !renameValue.trim()}
+                                    className="px-5 py-2 text-xs font-bold text-white bg-[#2D79C7] hover:bg-[#1F5EA8] disabled:opacity-50 rounded-xl transition-all cursor-pointer shadow-sm"
+                                >
+                                    {isRenaming ? "Saving..." : "Save Changes"}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
 
             {/* ── FOLDER CONTAINS MEDIA WARNING POPUP MODAL ── */}
             {folderContainsMediaAlert && (

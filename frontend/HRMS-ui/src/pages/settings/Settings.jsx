@@ -10,6 +10,7 @@ import { useAuth } from "../../context/AuthContext";
 import { changeUserPassword, updateUserPreferences, logoutUser } from "../../services/auth.service";
 import { Avatar } from "../../components/SharedComponents";
 import ConfirmDialog from "../../components/ConfirmDialog";
+import { usePersistentTab } from "../../hooks/usePersistentTab";
 
 const formatDate = (date) => {
     if (!date) return "—";
@@ -22,7 +23,7 @@ const Settings = () => {
     const { user, refreshUser, logout } = useAuth();
     const navigate = useNavigate();
 
-    const [activeTab, setActiveTab] = useState("security"); // security, notifications, preferences, session
+    const [activeTab, setActiveTab] = usePersistentTab("tab_settings", "security"); // security, notifications, preferences, session
 
     // Password State
     const [passwordForm, setPasswordForm] = useState({

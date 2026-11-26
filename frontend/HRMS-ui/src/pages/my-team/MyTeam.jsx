@@ -48,6 +48,7 @@ import { getEmployeeById } from "../../services/employee.service";
 import { ViewEmployeeDrawer } from "../employees/Employees";
 import { useAuth } from "../../context/AuthContext";
 import { isManagementUser } from "../../utils/roleUtils";
+import { usePersistentTab } from "../../hooks/usePersistentTab";
 
 const useResponsivePageSize = (viewMode) => {
     const [windowWidth, setWindowWidth] = useState(typeof window !== "undefined" ? window.innerWidth : 1024);
@@ -3690,7 +3691,7 @@ const MyTeam = () => {
         return allTabs;
     }, [isGlobalAdmin, mt]);
 
-    const [activeTab, setActiveTab] = useState(tabs[0]?.key || "Team Attendance");
+    const [activeTab, setActiveTab] = usePersistentTab("tab_my_team", "Team Attendance");
 
     useEffect(() => {
         if (tabs.length > 0 && !tabs.some(t => t.key === activeTab)) {

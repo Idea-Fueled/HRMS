@@ -21,6 +21,7 @@ import {
     sendAssetEmail
 } from "../../services/asset.service";
 import { getManagers } from "../../services/employee.service";
+import { usePersistentTab } from "../../hooks/usePersistentTab";
 
 /* ─────────────────────────────────────────────
    CONSTANTS & HELPERS
@@ -116,7 +117,7 @@ const selectCls = `${inputCls} cursor-pointer appearance-none`;
    MAIN ASSETS COMPONENT
 ───────────────────────────────────────────── */
 const Assets = () => {
-    const [activeTab, setActiveTab] = useState("all"); // "all" | "assigned"
+    const [activeTab, setActiveTab] = usePersistentTab("tab_assets", "all"); // "all" | "assigned"
     const [viewMode, setViewMode] = useState("list"); // "list" | "card"
     const [loading, setLoading] = useState(true);
     

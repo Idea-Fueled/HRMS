@@ -448,15 +448,20 @@ const HolidayList = ({ holidays, canEdit, onEdit, onDelete }) => {
                             )}
                         </div>
 
-                        {/* Bottom — title + day name overlaid on image */}
+                        {/* Bottom — title + day name & year overlaid on image */}
                         <div className="absolute bottom-0 left-0 right-0 px-3.5 pb-3 pt-6 z-10">
                             <h4 className="text-white text-[14px] font-extrabold leading-tight drop-shadow-md truncate">
                                 {h.title || "Holiday"}
                             </h4>
-                            <p className="text-white/75 text-[10.5px] font-semibold mt-0.5 flex items-center gap-1">
-                                <Calendar className="w-3 h-3 shrink-0" />
-                                {h.day || "Scheduled Day"}
-                            </p>
+                            <div className="flex items-center justify-between mt-0.5">
+                                <p className="text-white/75 text-[10.5px] font-semibold flex items-center gap-1">
+                                    <Calendar className="w-3 h-3 shrink-0" />
+                                    {h.day || "Scheduled Day"}
+                                </p>
+                                <span className="text-white/95 text-[10.5px] font-black px-2 py-0.5 rounded-md bg-black/40 backdrop-blur-md border border-white/20 shadow-xs">
+                                    {d.getFullYear()}
+                                </span>
+                            </div>
                         </div>
                     </div>
                 );

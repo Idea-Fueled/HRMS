@@ -292,6 +292,81 @@ export const createFolder = async (req, res) => {
 };
 
 /**
+ * Rename a custom folder
+ */
+export const renameFolder = async (req, res) => {
+    try {
+        const target = decodeURIComponent(req.params.nameOrId || req.params.name || "").trim();
+        const { name } = req.body;
+        const userId = req.user?._id || req.user?.id;
+
+        if (!target) {
+            return res.status(400).json({ success: false, message: "Folder ID or name is required." });
+        }
+        if (!name || !name.trim()) {
+            return res.status(400).json({ success: false, message: "New folder name is required." });
+        }
+
+        const newName = name.trim();
+
+        let folder = null;
+        if (mongoose.Types.ObjectId.isValid(target)) {
+            folder = await Folder.findById(target);
+        }
+        if (!folder) {
+            folder = await Folder.findOne({
+                createdBy: userId,
+                name: { $regex: new RegExp(`^${target}$`, "i") }
+            });
+        }
+
+        if (!folder) {
+            return res.status(404).json({ success: false, message: "Folder not found." });
+        }
+
+        // Check if sibling folder with the same new name already exists
+        const duplicate = await Folder.findOne({
+            _id: { $ne: folder._id },
+            createdBy: userId,
+            parentId: folder.parentId,
+            name: { $regex: new RegExp(`^${newName}$`, "i") }
+        });
+
+        if (duplicate) {
+            return res.status(400).json({
+                success: false,
+                message: `A folder named "${newName}" already exists in this location.`
+            });
+        }
+
+        const oldName = folder.name;
+        folder.name = newName;
+        await folder.save();
+
+        // Also update ancestor paths for subfolders
+        await Folder.updateMany(
+            { "ancestors._id": folder._id },
+            { $set: { "ancestors.$.name": newName } }
+        );
+
+        // Also update FileItem folder string if files are in this folder
+        await FileItem.updateMany(
+            { folderId: folder._id },
+            { $set: { folder: newName } }
+        );
+
+        return res.status(200).json({
+            success: true,
+            message: `Folder renamed to "${newName}".`,
+            folder
+        });
+    } catch (error) {
+        console.error("Rename Folder Error:", error);
+        return res.status(500).json({ success: false, message: error.message || "Failed to rename folder." });
+    }
+};
+
+/**
  * Delete a custom folder
  */
 export const deleteFolder = async (req, res) => {
@@ -668,17 +743,33 @@ export const updateFile = async (req, res) => {
         const { id } = req.params;
         const { name, folder } = req.body;
 
+        const file = await FileItem.findById(id);
+        if (!file) {
+            return res.status(404).json({ success: false, message: "File not found." });
+        }
+
         const updateData = {};
-        if (name && name.trim()) updateData.name = name.trim();
+        if (name && name.trim()) {
+            const trimmedName = name.trim();
+            // Determine original extension
+            const origExt = file.extension
+                ? (file.extension.startsWith(".") ? file.extension : `.${file.extension}`)
+                : (file.originalName && file.originalName.includes(".") ? `.${file.originalName.split(".").pop()}` : "");
+
+            let finalName = trimmedName;
+            if (origExt) {
+                // Remove any extension the user might have attached, then append the real original extension
+                const sanitized = trimmedName.replace(new RegExp(`\\${origExt}$`, "i"), "");
+                const cleanBase = sanitized.replace(/\.+$/, "");
+                finalName = cleanBase ? `${cleanBase}${origExt}` : file.name;
+            }
+            updateData.name = finalName;
+        }
         if (folder && folder.trim()) updateData.folder = folder.trim();
 
         const updated = await FileItem.findByIdAndUpdate(id, { $set: updateData }, { new: true })
             .populate("uploadedBy", "fullName email profilePicture")
             .populate("sharedWith.user", "fullName email profilePicture");
-
-        if (!updated) {
-            return res.status(404).json({ success: false, message: "File not found." });
-        }
 
         return res.status(200).json({
             success: true,

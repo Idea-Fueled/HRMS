@@ -24,6 +24,7 @@ import { getEmployeeAttendanceHistory, getTodayAttendanceStatus, importEmployeeA
 import { TeamMemberAttendanceHistory } from "../my-team/MyTeam";
 import { updateLeaveStatus } from "../../services/team.service";
 import { ApplyLeaveModal } from "../me/Me";
+import { usePersistentTab } from "../../hooks/usePersistentTab";
 import * as XLSX from "xlsx";
 
 
@@ -87,7 +88,7 @@ export const EmployeeProfile = () => {
 
     const [employee, setEmployee] = useState(null);
     const [loading, setLoading] = useState(true);
-    const [activeTab, setActiveTab] = useState("Personal");
+    const [activeTab, setActiveTab] = usePersistentTab("tab_employee_profile", "Personal");
     const [invitingEmployee, setInvitingEmployee] = useState(false);
 
     const handleInviteClick = async () => {

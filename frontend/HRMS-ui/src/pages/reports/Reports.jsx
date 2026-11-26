@@ -20,6 +20,7 @@ import {
     sendMonthlyReportEmail
 } from "../../services/report.service.js";
 import { Pagination, Avatar } from "../../components/SharedComponents";
+import { usePersistentTab } from "../../hooks/usePersistentTab";
 
 const MONTH_NAMES = [
     "January", "February", "March", "April", "May", "June",
@@ -29,7 +30,7 @@ const MONTH_NAMES = [
 const PAGE_SIZE = 10;
 
 const Reports = () => {
-    const [viewMode, setViewMode] = useState("weekly"); // "weekly" | "monthly"
+    const [viewMode, setViewMode] = usePersistentTab("tab_reports_viewmode", "weekly"); // "weekly" | "monthly"
     const [loading, setLoading] = useState(false);
     const [sendingEmail, setSendingEmail] = useState(false);
 

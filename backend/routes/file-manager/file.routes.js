@@ -6,6 +6,7 @@ import {
     getFiles,
     getFolders,
     createFolder,
+    renameFolder,
     deleteFolder,
     updateFile,
     deleteFile,
@@ -50,6 +51,7 @@ router.get("/employees", getShareableEmployees);
 router.get("/", getFiles);
 router.get("/folders", getFolders);
 router.post("/folders", createFolder);
+router.put("/folders/:nameOrId", renameFolder);
 router.delete("/folders/:nameOrId", deleteFolder);
 router.get("/stats", getStorageStats);
 router.put("/:id", updateFile);

@@ -13,6 +13,10 @@ export const createFolder = async (name, parentId = null) => {
     return API.post("/files/folders", { name, parentId });
 };
 
+export const renameFolder = async (idOrName, name) => {
+    return API.put(`/files/folders/${encodeURIComponent(idOrName)}`, { name });
+};
+
 export const deleteFolder = async (idOrName) => {
     return API.delete(`/files/folders/${encodeURIComponent(idOrName)}`);
 };

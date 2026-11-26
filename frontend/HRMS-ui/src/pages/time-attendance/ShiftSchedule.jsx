@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { Avatar } from "../../components/SharedComponents";
+import { usePersistentTab } from "../../hooks/usePersistentTab";
 import {
     getAllHolidays,
     createHoliday,
@@ -57,7 +58,7 @@ const typeBadgeColors = {
    SHIFT SCHEDULE COMPONENT
 ───────────────────────────────────────────── */
 export const ShiftSchedule = () => {
-    const [subTab, setSubTab] = useState("shifts"); // 'shifts' | 'holidays'
+    const [subTab, setSubTab] = usePersistentTab("subtab_shift_schedule", "shifts"); // 'shifts' | 'holidays'
 
     /* ── SHIFT STATES ── */
     const [shifts, setShifts] = useState([]);

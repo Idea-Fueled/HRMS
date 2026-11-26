@@ -16,6 +16,7 @@ import { getPayslips, notifyPayslipDownload } from "../../services/payroll.servi
 import { useAuth } from "../../context/AuthContext";
 import { downloadPayslipPdf } from "../../utils/payslipPdfGenerator";
 import { SkeletonLoader } from "../../components/SharedComponents";
+import { usePersistentTab } from "../../hooks/usePersistentTab";
 
 const Card = ({ children, className = "" }) => (
     <div className={`bg-white border border-gray-200/80 rounded-[16px] shadow-sm flex flex-col overflow-hidden ${className}`}>
@@ -60,7 +61,7 @@ const MiniStatCard = ({ title, value, subtext, icon: Icon, iconBg = "bg-blue-50 
 
 const MyFinances = () => {
     const { user } = useAuth();
-    const [activeTab, setActiveTab] = useState("My Pay");
+    const [activeTab, setActiveTab] = usePersistentTab("tab_my_finances", "My Pay");
     const [loading, setLoading] = useState(true);
     const [payslips, setPayslips] = useState([]);
 

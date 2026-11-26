@@ -33,6 +33,7 @@ import {
 } from "../../services/attendance.service";
 import { ShiftSchedule } from "./ShiftSchedule";
 import { RequestsApprovals } from "./RequestsApprovals";
+import { usePersistentTab } from "../../hooks/usePersistentTab";
 
 /* ─────────────────────────────────────────────
    TIME & ATTENDANCE DASHBOARD COMPONENT (100% DYNAMIC)
@@ -967,7 +968,7 @@ import { useLocation } from "react-router-dom";
 
 export const TimeAttendance = () => {
     const location = useLocation();
-    const [activeTab, setActiveTab] = useState("Dashboard");
+    const [activeTab, setActiveTab] = usePersistentTab("tab_time_attendance", "Dashboard");
 
     useEffect(() => {
         if (location.state?.activeTab) {
