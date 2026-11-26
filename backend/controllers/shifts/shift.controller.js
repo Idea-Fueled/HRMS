@@ -123,6 +123,14 @@ export const assignEmployeeToShift = async (req, res) => {
         const { id } = req.params;
         const { employeeIds } = req.body;
 
+        if (Array.isArray(employeeIds) && employeeIds.length > 0) {
+            // Remove newly assigned employees from any OTHER shift to prevent dual assignments
+            await Shift.updateMany(
+                { _id: { $ne: id } },
+                { $pull: { assignedEmployees: { $in: employeeIds } } }
+            );
+        }
+
         const shift = await Shift.findByIdAndUpdate(
             id,
             { assignedEmployees: employeeIds },

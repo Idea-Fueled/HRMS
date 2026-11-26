@@ -1,4 +1,6 @@
+import mongoose from "mongoose";
 import User from "../../models/users/user.model.js";
+import Shift from "../../models/shifts/shift.model.js";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import Department from "../../models/departments/department.model.js";
@@ -71,6 +73,32 @@ export const getAllEmployees = async (req, res) => {
             .sort({ createdAt: -1 })
             .lean();
 
+        // Attach assigned shift from Shift collection
+        try {
+            const allShifts = await Shift.find().select("name code startTime endTime breakMinutes workingDays assignedEmployees").lean();
+            const defaultShift = allShifts.find(s => s.code === "GEN-01") || allShifts[0] || null;
+            const empShiftMap = {};
+            allShifts.forEach(shift => {
+                (shift.assignedEmployees || []).forEach(empId => {
+                    empShiftMap[empId.toString()] = {
+                        _id: shift._id,
+                        name: shift.name,
+                        code: shift.code,
+                        startTime: shift.startTime,
+                        endTime: shift.endTime,
+                        breakMinutes: shift.breakMinutes,
+                        workingDays: shift.workingDays
+                    };
+                });
+            });
+
+            employees.forEach(emp => {
+                emp.assignedShift = empShiftMap[emp._id.toString()] || defaultShift || null;
+            });
+        } catch (shiftErr) {
+            console.error("Error mapping shifts in getAllEmployees:", shiftErr);
+        }
+
         // Compute stats from accessible active employees
         const statsQuery = hrVisibleIds ? { _id: { $in: hrVisibleIds } } : {};
         const allUsers = await User.find(statsQuery).lean();
@@ -110,16 +138,45 @@ export const getAllEmployees = async (req, res) => {
 export const getEmployeeById = async (req, res) => {
     try {
         const { id } = req.params;
-        const employee = await User.findById(id)
+        let query = {};
+        if (mongoose.Types.ObjectId.isValid(id)) {
+            query = { _id: id };
+        } else {
+            query = { employeeId: id };
+        }
+
+        let employee = await User.findOne(query)
             .populate("managerId", "fullName employeeId designation department email")
             .populate("dottedManagerId", "fullName employeeId designation department email")
             .populate("probationPolicy", "name days description")
             .select("-password")
             .lean();
 
+        if (!employee && !mongoose.Types.ObjectId.isValid(id)) {
+            employee = await User.findById(id)
+                .populate("managerId", "fullName employeeId designation department email")
+                .populate("dottedManagerId", "fullName employeeId designation department email")
+                .populate("probationPolicy", "name days description")
+                .select("-password")
+                .lean();
+        }
+
         if (!employee) {
             return res.status(404).json({ success: false, message: "Employee not found." });
         }
+
+        // Find assigned shift
+        let assignedShift = await Shift.findOne({ assignedEmployees: employee._id })
+            .select("name code startTime endTime breakMinutes workingDays description")
+            .lean();
+
+        if (!assignedShift) {
+            assignedShift = await Shift.findOne({ code: "GEN-01" })
+                .select("name code startTime endTime breakMinutes workingDays description")
+                .lean() || await Shift.findOne().select("name code startTime endTime breakMinutes workingDays description").lean();
+        }
+
+        employee.assignedShift = assignedShift || null;
 
         return res.status(200).json({ success: true, employee });
     } catch (error) {

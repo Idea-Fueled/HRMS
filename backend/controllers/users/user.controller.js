@@ -1,4 +1,5 @@
 import User from "../../models/users/user.model.js";
+import Shift from "../../models/shifts/shift.model.js";
 import Leave from "../../models/leaves/leave.model.js";
 import Attendance from "../../models/attendance/attendance.model.js";
 import Email from "../../models/emails/email.model.js";
@@ -420,9 +421,29 @@ export const getCurrentUser = async (req, res, next) => {
         ) {
             user.role = "global_admin";
         }
+        let userObj = resolveUserPermissions(user);
+
+        // Find assigned shift
+        try {
+            let assignedShift = await Shift.findOne({ assignedEmployees: user._id })
+                .select("name code startTime endTime breakMinutes workingDays description")
+                .lean();
+
+            if (!assignedShift) {
+                assignedShift = await Shift.findOne({ code: "GEN-01" })
+                    .select("name code startTime endTime breakMinutes workingDays description")
+                    .lean() || await Shift.findOne().select("name code startTime endTime breakMinutes workingDays description").lean();
+            }
+
+            userObj.assignedShift = assignedShift || null;
+        } catch (shiftErr) {
+            console.error("Error fetching shift in getCurrentUser:", shiftErr);
+            userObj.assignedShift = null;
+        }
+
         return res.status(200).json({
             success: true,
-            user: resolveUserPermissions(user)
+            user: userObj
         });
     } catch (error) {
         return res.status(200).json({

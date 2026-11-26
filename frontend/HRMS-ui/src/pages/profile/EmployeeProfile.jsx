@@ -2124,9 +2124,18 @@ export const EmployeeProfile = () => {
 
                             <div className="bg-[#F8FAFC] border border-gray-200 p-4 rounded-2xl space-y-1">
                                 <span className="text-gray-400 text-[10.5px] font-bold uppercase tracking-wider block">Assigned Shift</span>
-                                <span className="text-[#1E1E1E] text-sm font-bold block">
-                                    Standard Day (09:30 AM – 06:30 PM)
-                                </span>
+                                <div className="flex items-center gap-2 flex-wrap">
+                                    <span className="text-[#1E1E1E] text-sm font-bold block">
+                                        {employee?.assignedShift 
+                                            ? `${employee.assignedShift.name} (${employee.assignedShift.startTime} – ${employee.assignedShift.endTime})` 
+                                            : "General Day Shift (09:30 AM – 06:30 PM)"}
+                                    </span>
+                                    {employee?.assignedShift?.code && (
+                                        <span className="px-2 py-0.5 bg-blue-50 text-[#2D79C7] text-[10px] font-black rounded-md border border-blue-100 uppercase">
+                                            {employee.assignedShift.code}
+                                        </span>
+                                    )}
+                                </div>
                             </div>
 
                         </div>
