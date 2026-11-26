@@ -3563,7 +3563,22 @@ const PerformanceTab = () => {
     );
 };
 
-const LogAuditModal = ({ isOpen, onClose, row, todayAttendance }) => {
+const getPunchShiftDateStr = (timestamp) => {
+    if (!timestamp) return null;
+    const d = new Date(timestamp);
+    if (isNaN(d.getTime())) return null;
+    const istTimeStr = d.toLocaleTimeString("en-US", { timeZone: "Asia/Kolkata", hour12: false });
+    const istHour = parseInt(istTimeStr.split(":")[0], 10);
+    const istDateStr = d.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    if (istHour < 5) {
+        // Punches after 12:00 AM midnight up to 05:00 AM belong to the previous day's shift
+        const prev = new Date(d.getTime() - 24 * 3600 * 1000);
+        return prev.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    }
+    return istDateStr;
+};
+
+const LogAuditModal = ({ isOpen, onClose, row, todayAttendance, historyList = [] }) => {
     useEffect(() => {
         if (!isOpen) return;
         const handleKeyDown = (e) => {
@@ -3582,16 +3597,45 @@ const LogAuditModal = ({ isOpen, onClose, row, todayAttendance }) => {
 
     // Build log pairs from row's logs or todayAttendance logs (only if row is today)
     const isTodayRow = !!row?.isToday;
-    const rawLogs = (row?.logs && row.logs.length > 0)
-        ? row.logs
-        : (isTodayRow ? (todayAttendance?.logs || []) : []);
+    let rawLogs = (row?.logs && row.logs.length > 0)
+        ? [...row.logs]
+        : (isTodayRow && Array.isArray(todayAttendance?.logs) ? [...todayAttendance.logs] : []);
+
+    const targetDateStr = row?.rawDate
+        ? new Date(row.rawDate).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })
+        : null;
+
+    // Resilient fallback: If employee punched after 12:00 AM (up to 05:00 AM), check if next day's record has those punches
+    if (targetDateStr && Array.isArray(historyList) && historyList.length > 0) {
+        const [ty, tm, td] = targetDateStr.split("-").map(Number);
+        const nextDateObj = new Date(Date.UTC(ty, tm - 1, td + 1, 0, 0, 0, 0));
+        const nextDateStr = nextDateObj.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+
+        const nextRecord = historyList.find(r => {
+            const rd = r.date || r.firstClockIn;
+            if (!rd) return false;
+            return new Date(rd).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) === nextDateStr;
+        });
+
+        if (nextRecord && Array.isArray(nextRecord.logs)) {
+            nextRecord.logs.forEach(nl => {
+                if (nl.timestamp && getPunchShiftDateStr(nl.timestamp) === targetDateStr) {
+                    const exists = rawLogs.some(rl => Math.abs(new Date(rl.timestamp).getTime() - new Date(nl.timestamp).getTime()) < 2000);
+                    if (!exists) {
+                        rawLogs.push(nl);
+                    }
+                }
+            });
+        }
+    }
 
     const buildPairs = (logsList, defaultIn = "10:00 AM", activeLabel = "Active") => {
         const pairs = [];
         if (logsList.length > 0) {
+            const sorted = [...logsList].sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
             let currentIn = null;
-            for (let i = 0; i < logsList.length; i++) {
-                const l = logsList[i];
+            for (let i = 0; i < sorted.length; i++) {
+                const l = sorted[i];
                 const timeStr = new Date(l.timestamp).toLocaleTimeString("en-US", {
                     timeZone: "Asia/Kolkata",
                     hour: "2-digit",
@@ -3625,18 +3669,14 @@ const LogAuditModal = ({ isOpen, onClose, row, todayAttendance }) => {
     const biometricLogs = [];
     const webLogs = [];
 
-    const targetDateStr = row?.rawDate
-        ? new Date(row.rawDate).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })
-        : null;
-
     const workPlanText = row?.dailyWorkPlan || (isTodayRow ? todayAttendance?.dailyWorkPlan : "") || row?.wfhMessage || (isTodayRow ? todayAttendance?.wfhMessage : "") || "";
     const nowLimit = Date.now() + 30 * 60 * 1000;
     rawLogs.forEach(l => {
         if (!l.timestamp) return;
         if (new Date(l.timestamp).getTime() > nowLimit) return;
         if (targetDateStr) {
-            const logDateStr = new Date(l.timestamp).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-            if (logDateStr !== targetDateStr) return;
+            const shiftDateStr = getPunchShiftDateStr(l.timestamp);
+            if (shiftDateStr !== targetDateStr) return;
         }
         const src = (l.source || "").toLowerCase();
         // Separate web clock-in sessions and office biometric sessions
@@ -3988,8 +4028,8 @@ const AttendanceLogsAndRequestsHub = ({ todayAttendance }) => {
                 if (!l.timestamp) return false;
                 if (new Date(l.timestamp).getTime() > nowLimit) return false;
                 if (!targetDateStr) return true;
-                const logDateStr = new Date(l.timestamp).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-                return logDateStr === targetDateStr;
+                const shiftDateStr = getPunchShiftDateStr(l.timestamp);
+                return shiftDateStr === targetDateStr;
             });
 
             const hasFuturePunches = (Array.isArray(record.logs) ? record.logs : []).some(l => l.timestamp && new Date(l.timestamp).getTime() > nowLimit);
@@ -4319,6 +4359,7 @@ const AttendanceLogsAndRequestsHub = ({ todayAttendance }) => {
                 onClose={() => setSelectedAuditRow(null)}
                 row={selectedAuditRow}
                 todayAttendance={todayAttendance}
+                historyList={historyList}
             />
 
             {/* Header Tabs Navigation */}
