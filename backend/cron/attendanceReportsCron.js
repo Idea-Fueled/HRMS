@@ -22,7 +22,7 @@ export const executeWeeklyAttendanceReport = async () => {
         const csvContent = generateWeeklyCsv(report);
         const subject = `Weekly Work & Attendance Report (${report.weekRange.formatted})`;
         const htmlBody = generateWeeklyEmailHtml(report, filename);
-        const snippet = `Weekly report for ${report.weekRange.formatted}: Total Work Logged ${report.summary.totalWorkDisplay}, Overtime ${report.summary.totalOvertimeDisplay}. Excel sheet attached.`;
+        const snippet = `Weekly report for ${report.weekRange.formatted}: Total Work ${report.summary.totalWorkDisplay}, Overtime ${report.summary.totalOvertimeDisplay}, ${report.summary.lateArrivalsCount || 0} Late, ${report.summary.shortHoursCount || 0} Short of 40h, ${report.summary.shortLeavesCount || 0} Short Leaves. Excel sheet attached.`;
 
         const result = await dispatchReportToGlobalAdmins({
             subject,
@@ -60,7 +60,7 @@ export const executeMonthlyAttendanceReport = async () => {
         const csvContent = generateMonthlyCsv(report);
         const subject = `Monthly Work & Attendance Summary (${report.monthName})`;
         const htmlBody = generateMonthlyEmailHtml(report, filename);
-        const snippet = `Monthly summary for ${report.monthName}: Total Work Logged ${report.summary.totalWorkDisplay}, Overtime ${report.summary.totalOvertimeDisplay}. Excel sheet attached.`;
+        const snippet = `Monthly summary for ${report.monthName}: Total Work ${report.summary.totalWorkDisplay}, Overtime ${report.summary.totalOvertimeDisplay}, ${report.summary.lateArrivalsCount || 0} Late, ${report.summary.shortHoursCount || 0} Short of Target, ${report.summary.shortLeavesCount || 0} Short Leaves. Excel sheet attached.`;
 
         const result = await dispatchReportToGlobalAdmins({
             subject,

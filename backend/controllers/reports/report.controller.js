@@ -1,5 +1,6 @@
 import Attendance from "../../models/attendance/attendance.model.js";
 import User from "../../models/users/user.model.js";
+import Leave from "../../models/leaves/leave.model.js";
 import Email from "../../models/emails/email.model.js";
 import { dispatchExternalEmail } from "../../services/email.service.js";
 
@@ -144,6 +145,36 @@ export const computeWeeklyData = async (weekBaseDate = new Date(), departmentFil
         date: { $gte: monday, $lte: friday }
     }).lean();
 
+    // Query approved or pending short / partial leaves for this Mon-Fri window
+    const shortLeavesDocs = await Leave.find({
+        leaveType: "partial_leave",
+        status: { $in: ["approved", "manager_approved", "pending"] },
+        startDate: { $lte: friday },
+        endDate: { $gte: monday }
+    }).populate("employeeId", "employeeId fullName firstName lastName department designation role email").lean();
+
+    const shortLeaves = shortLeavesDocs
+        .filter(l => l.employeeId && !isManagementUser(l.employeeId))
+        .map(l => {
+            const emp = l.employeeId;
+            const lDate = new Date(l.startDate);
+            const dateFormatted = lDate.toLocaleDateString("en-IN", { weekday: "short", day: "2-digit", month: "short" });
+            return {
+                _id: l._id,
+                employeeId: emp.employeeId || "N/A",
+                fullName: emp.fullName || `${emp.firstName || ""} ${emp.lastName || ""}`.trim() || "Employee",
+                department: emp.department || "General",
+                dateStr: lDate.toISOString().split("T")[0],
+                dateFormatted,
+                partialTiming: l.partialTiming || "Partial Day",
+                partialMinutes: l.partialMinutes || 0,
+                partialDisplay: l.partialMinutes ? formatMinutesToHoursMins(l.partialMinutes) : (l.partialTiming || "Short Leave"),
+                reason: l.reason || "Short Leave",
+                status: l.status
+            };
+        })
+        .sort((a, b) => new Date(a.dateStr) - new Date(b.dateStr));
+
     // Map: employeeId -> dateStr -> record
     const attendanceMap = new Map();
     for (const record of attendanceRecords) {
@@ -158,6 +189,7 @@ export const computeWeeklyData = async (weekBaseDate = new Date(), departmentFil
     let orgTotalWorkMinutes = 0;
     let orgTotalBreakMinutes = 0;
     let orgTotalOvertimeMinutes = 0;
+    const allLateArrivals = [];
 
     const employeeRows = employees.map(emp => {
         const empIdStr = emp._id.toString();
@@ -168,6 +200,12 @@ export const computeWeeklyData = async (weekBaseDate = new Date(), departmentFil
         let totalBreakMins = 0;
         let totalOvertimeMins = 0;
         let daysPresentCount = 0;
+        const empLateOccurrences = [];
+
+        // Punctuality policy: Prashant & Sales team members are excluded from late tracking
+        const isPrashant = (emp.email && (emp.email.toLowerCase().includes("prashant.kumar") || emp.email.toLowerCase().includes("prashant@"))) || 
+                           (emp.fullName && emp.fullName.toLowerCase().includes("prashant"));
+        const isSales = (emp.department || "").toLowerCase().includes("sales");
 
         days.forEach(day => {
             const att = empAttendance.get(day.dateStr);
@@ -178,6 +216,54 @@ export const computeWeeklyData = async (weekBaseDate = new Date(), departmentFil
 
             if (att && (att.status === "present" || att.status === "half_day" || workMins > 0)) {
                 daysPresentCount++;
+            }
+
+            // Check if employee arrived late (strictly after 10:00 AM IST = 600 minutes)
+            let isLate = false;
+            let lateDiff = 0;
+            let lateDisplay = "";
+            let clockInTimeStr = "";
+
+            if (att && att.firstClockIn && !isPrashant && !isSales) {
+                const istParts = new Intl.DateTimeFormat("en-US", {
+                    timeZone: "Asia/Kolkata",
+                    hour: "numeric",
+                    minute: "numeric",
+                    hour12: false
+                }).formatToParts(new Date(att.firstClockIn));
+                const istHour = Number(istParts.find(p => p.type === "hour")?.value || 0);
+                const istMin = Number(istParts.find(p => p.type === "minute")?.value || 0);
+                const totalClockInMins = istHour * 60 + istMin;
+                const tenAM = 10 * 60; // 600 mins
+
+                if (totalClockInMins > tenAM) {
+                    isLate = true;
+                    lateDiff = totalClockInMins - tenAM;
+                    const lateH = Math.floor(lateDiff / 60);
+                    const lateM = lateDiff % 60;
+                    lateDisplay = lateH > 0 ? `${lateH}h ${lateM}m` : `${lateM}m`;
+                    clockInTimeStr = new Date(att.firstClockIn).toLocaleTimeString("en-US", {
+                        timeZone: "Asia/Kolkata",
+                        hour: "numeric",
+                        minute: "2-digit",
+                        hour12: true
+                    });
+
+                    const lateObj = {
+                        employeeId: emp.employeeId,
+                        fullName: emp.fullName || `${emp.firstName || ""} ${emp.lastName || ""}`.trim() || "Employee",
+                        department: emp.department || "General",
+                        dateStr: day.dateStr,
+                        dayLabel: day.shortLabel,
+                        dateFormatted: day.date.toLocaleDateString("en-IN", { weekday: "short", day: "2-digit", month: "short" }),
+                        clockInTime: clockInTimeStr,
+                        lateMinutes: lateDiff,
+                        lateDisplay: lateDisplay
+                    };
+
+                    empLateOccurrences.push(lateObj);
+                    allLateArrivals.push(lateObj);
+                }
             }
 
             dailyData[day.key] = {
@@ -194,7 +280,11 @@ export const computeWeeklyData = async (weekBaseDate = new Date(), departmentFil
                 overtimeHours: formatMinutesToDecimalHours(overtimeMins),
                 overtimeDisplay: formatMinutesToHoursMins(overtimeMins),
                 firstClockIn: att?.firstClockIn || null,
-                lastClockOut: att?.lastClockOut || null
+                lastClockOut: att?.lastClockOut || null,
+                isLate,
+                lateMinutes: lateDiff,
+                lateDisplay,
+                clockInTime: clockInTimeStr
             };
 
             totalWorkMins += workMins;
@@ -208,6 +298,7 @@ export const computeWeeklyData = async (weekBaseDate = new Date(), departmentFil
 
         const targetMins = 2400; // 40 hours = 2400 mins
         const compliancePct = Math.min(100, Math.round((totalWorkMins / targetMins) * 100));
+        const shortMinutes = Math.max(0, targetMins - totalWorkMins);
 
         return {
             _id: emp._id,
@@ -229,9 +320,39 @@ export const computeWeeklyData = async (weekBaseDate = new Date(), departmentFil
             totalOvertimeDisplay: formatMinutesToHoursMins(totalOvertimeMins),
             daysPresent: daysPresentCount,
             targetHours: 40,
-            compliancePercentage: compliancePct
+            compliancePercentage: compliancePct,
+            shortMinutes,
+            shortDisplay: formatMinutesToHoursMins(shortMinutes),
+            isShortOf40Hours: totalWorkMins < targetMins,
+            lateCount: empLateOccurrences.length,
+            lateOccurrences: empLateOccurrences
         };
     });
+
+    // Sort late arrivals chronologically then by employee name
+    allLateArrivals.sort((a, b) => {
+        if (a.dateStr === b.dateStr) {
+            return a.fullName.localeCompare(b.fullName);
+        }
+        return new Date(a.dateStr) - new Date(b.dateStr);
+    });
+
+    // Employees short of 40 hours, ordered lowest work hours first
+    const shortHoursEmployees = employeeRows
+        .filter(e => e.isShortOf40Hours)
+        .map(e => ({
+            employeeId: e.employeeId,
+            fullName: e.fullName,
+            department: e.department || "General",
+            designation: e.designation || "",
+            totalWorkMinutes: e.totalWorkMinutes,
+            totalWorkDisplay: e.totalWorkDisplay,
+            shortMinutes: e.shortMinutes,
+            shortDisplay: e.shortDisplay,
+            compliancePercentage: e.compliancePercentage,
+            daysPresent: e.daysPresent
+        }))
+        .sort((a, b) => a.totalWorkMinutes - b.totalWorkMinutes);
 
     const totalEmployeesCount = employees.length;
     const avgWorkHours = totalEmployeesCount > 0 
@@ -246,6 +367,9 @@ export const computeWeeklyData = async (weekBaseDate = new Date(), departmentFil
         },
         days,
         employees: employeeRows,
+        lateArrivals: allLateArrivals,
+        shortHoursEmployees,
+        shortLeaves,
         summary: {
             totalEmployees: totalEmployeesCount,
             totalWorkHours: formatMinutesToDecimalHours(orgTotalWorkMinutes),
@@ -254,7 +378,10 @@ export const computeWeeklyData = async (weekBaseDate = new Date(), departmentFil
             totalBreakDisplay: formatMinutesToHoursMins(orgTotalBreakMinutes),
             totalOvertimeHours: formatMinutesToDecimalHours(orgTotalOvertimeMinutes),
             totalOvertimeDisplay: formatMinutesToHoursMins(orgTotalOvertimeMinutes),
-            avgWorkHours
+            avgWorkHours,
+            lateArrivalsCount: allLateArrivals.length,
+            shortHoursCount: shortHoursEmployees.length,
+            shortLeavesCount: shortLeaves.length
         }
     };
 };
@@ -281,6 +408,36 @@ export const computeMonthlyData = async (year, month, departmentFilter = "") => 
 
     employees = employees.filter(e => !isManagementUser(e));
 
+    // Query approved or pending short / partial leaves for this month
+    const monthlyShortLeavesDocs = await Leave.find({
+        leaveType: "partial_leave",
+        status: { $in: ["approved", "manager_approved", "pending"] },
+        startDate: { $lte: lastDay },
+        endDate: { $gte: firstDay }
+    }).populate("employeeId", "employeeId fullName firstName lastName department designation role email").lean();
+
+    const monthlyShortLeaves = monthlyShortLeavesDocs
+        .filter(l => l.employeeId && !isManagementUser(l.employeeId))
+        .map(l => {
+            const emp = l.employeeId;
+            const lDate = new Date(l.startDate);
+            const dateFormatted = lDate.toLocaleDateString("en-IN", { weekday: "short", day: "2-digit", month: "short" });
+            return {
+                _id: l._id,
+                employeeId: emp.employeeId || "N/A",
+                fullName: emp.fullName || `${emp.firstName || ""} ${emp.lastName || ""}`.trim() || "Employee",
+                department: emp.department || "General",
+                dateStr: lDate.toISOString().split("T")[0],
+                dateFormatted,
+                partialTiming: l.partialTiming || "Partial Day",
+                partialMinutes: l.partialMinutes || 0,
+                partialDisplay: l.partialMinutes ? formatMinutesToHoursMins(l.partialMinutes) : (l.partialTiming || "Short Leave"),
+                reason: l.reason || "Short Leave",
+                status: l.status
+            };
+        })
+        .sort((a, b) => new Date(a.dateStr) - new Date(b.dateStr));
+
     const attendanceRecords = await Attendance.find({
         date: { $gte: firstDay, $lte: lastDay }
     }).lean();
@@ -298,6 +455,7 @@ export const computeMonthlyData = async (year, month, departmentFilter = "") => 
     let orgTotalWorkMinutes = 0;
     let orgTotalBreakMinutes = 0;
     let orgTotalOvertimeMinutes = 0;
+    const allMonthlyLateArrivals = [];
 
     const employeeRows = employees.map(emp => {
         const empIdStr = emp._id.toString();
@@ -306,6 +464,55 @@ export const computeMonthlyData = async (year, month, departmentFilter = "") => 
         let empTotalWorkMins = 0;
         let empTotalBreakMins = 0;
         let empTotalOvertimeMins = 0;
+        const empLateOccurrences = [];
+
+        // Punctuality policy: Prashant & Sales team members are excluded from late tracking
+        const isPrashant = (emp.email && (emp.email.toLowerCase().includes("prashant.kumar") || emp.email.toLowerCase().includes("prashant@"))) || 
+                           (emp.fullName && emp.fullName.toLowerCase().includes("prashant"));
+        const isSales = (emp.department || "").toLowerCase().includes("sales");
+
+        // Scan all daily records for this employee for late arrivals
+        records.forEach(rec => {
+            if (rec.firstClockIn && !isPrashant && !isSales) {
+                const istParts = new Intl.DateTimeFormat("en-US", {
+                    timeZone: "Asia/Kolkata",
+                    hour: "numeric",
+                    minute: "numeric",
+                    hour12: false
+                }).formatToParts(new Date(rec.firstClockIn));
+                const istHour = Number(istParts.find(p => p.type === "hour")?.value || 0);
+                const istMin = Number(istParts.find(p => p.type === "minute")?.value || 0);
+                const totalClockInMins = istHour * 60 + istMin;
+                const tenAM = 10 * 60; // 600 mins
+
+                if (totalClockInMins > tenAM) {
+                    const lateDiff = totalClockInMins - tenAM;
+                    const lateH = Math.floor(lateDiff / 60);
+                    const lateM = lateDiff % 60;
+                    const lateDisplay = lateH > 0 ? `${lateH}h ${lateM}m` : `${lateM}m`;
+                    const clockInTimeStr = new Date(rec.firstClockIn).toLocaleTimeString("en-US", {
+                        timeZone: "Asia/Kolkata",
+                        hour: "numeric",
+                        minute: "2-digit",
+                        hour12: true
+                    });
+                    const recDate = new Date(rec.date);
+
+                    const lateObj = {
+                        employeeId: emp.employeeId,
+                        fullName: emp.fullName || `${emp.firstName || ""} ${emp.lastName || ""}`.trim() || "Employee",
+                        department: emp.department || "General",
+                        dateStr: recDate.toISOString().split("T")[0],
+                        dateFormatted: recDate.toLocaleDateString("en-IN", { weekday: "short", day: "2-digit", month: "short" }),
+                        clockInTime: clockInTimeStr,
+                        lateMinutes: lateDiff,
+                        lateDisplay
+                    };
+                    empLateOccurrences.push(lateObj);
+                    allMonthlyLateArrivals.push(lateObj);
+                }
+            }
+        });
 
         const weekBreakdown = weeks.map(w => {
             let weekWorkMins = 0;
@@ -354,6 +561,10 @@ export const computeMonthlyData = async (year, month, departmentFilter = "") => 
         orgTotalBreakMinutes += empTotalBreakMins;
         orgTotalOvertimeMinutes += empTotalOvertimeMins;
 
+        const monthlyTargetMinutes = weeks.length * 2400; // Expected monthly hours
+        const shortMinutes = Math.max(0, monthlyTargetMinutes - empTotalWorkMins);
+        const compliancePct = Math.min(100, Math.round((empTotalWorkMins / monthlyTargetMinutes) * 100));
+
         return {
             _id: emp._id,
             employeeId: emp.employeeId,
@@ -371,9 +582,33 @@ export const computeMonthlyData = async (year, month, departmentFilter = "") => 
             totalBreakDisplay: formatMinutesToHoursMins(empTotalBreakMins),
             totalOvertimeMinutes: empTotalOvertimeMins,
             totalOvertimeHours: formatMinutesToDecimalHours(empTotalOvertimeMins),
-            totalOvertimeDisplay: formatMinutesToHoursMins(empTotalOvertimeMins)
+            totalOvertimeDisplay: formatMinutesToHoursMins(empTotalOvertimeMins),
+            lateCount: empLateOccurrences.length,
+            lateOccurrences: empLateOccurrences,
+            monthlyTargetMinutes,
+            shortMinutes,
+            shortDisplay: formatMinutesToHoursMins(shortMinutes),
+            compliancePercentage: compliancePct,
+            isShortOfMonthlyTarget: empTotalWorkMins < monthlyTargetMinutes
         };
     });
+
+    allMonthlyLateArrivals.sort((a, b) => new Date(a.dateStr) - new Date(b.dateStr));
+
+    const monthlyShortHoursEmployees = employeeRows
+        .filter(e => e.isShortOfMonthlyTarget)
+        .map(e => ({
+            employeeId: e.employeeId,
+            fullName: e.fullName,
+            department: e.department || "General",
+            designation: e.designation || "",
+            totalWorkMinutes: e.totalWorkMinutes,
+            totalWorkDisplay: e.totalWorkDisplay,
+            shortMinutes: e.shortMinutes,
+            shortDisplay: e.shortDisplay,
+            compliancePercentage: e.compliancePercentage
+        }))
+        .sort((a, b) => a.totalWorkMinutes - b.totalWorkMinutes);
 
     const totalEmployeesCount = employees.length;
     const avgWorkHours = totalEmployeesCount > 0 
@@ -388,6 +623,9 @@ export const computeMonthlyData = async (year, month, departmentFilter = "") => 
         monthName,
         weeks,
         employees: employeeRows,
+        lateArrivals: allMonthlyLateArrivals,
+        shortHoursEmployees: monthlyShortHoursEmployees,
+        shortLeaves: monthlyShortLeaves,
         summary: {
             totalEmployees: totalEmployeesCount,
             totalWorkHours: formatMinutesToDecimalHours(orgTotalWorkMinutes),
@@ -396,7 +634,10 @@ export const computeMonthlyData = async (year, month, departmentFilter = "") => 
             totalBreakDisplay: formatMinutesToHoursMins(orgTotalBreakMinutes),
             totalOvertimeHours: formatMinutesToDecimalHours(orgTotalOvertimeMinutes),
             totalOvertimeDisplay: formatMinutesToHoursMins(orgTotalOvertimeMinutes),
-            avgWorkHours
+            avgWorkHours,
+            lateArrivalsCount: allMonthlyLateArrivals.length,
+            shortHoursCount: monthlyShortHoursEmployees.length,
+            shortLeavesCount: monthlyShortLeaves.length
         }
     };
 };
@@ -418,7 +659,9 @@ export const generateWeeklyCsv = (report) => {
         "Total Work Hours",
         "Total Breaks",
         "Total Overtime",
-        "Days Present"
+        "Days Present",
+        "Late Occurrences",
+        "Short of 40h"
     ];
 
     const rows = report.employees.map(e => [
@@ -434,10 +677,49 @@ export const generateWeeklyCsv = (report) => {
         `"${e.totalWorkDisplay}"`,
         `"${e.totalBreakDisplay}"`,
         `"${e.totalOvertimeDisplay}"`,
-        `"${e.daysPresent}"`
+        `"${e.daysPresent}"`,
+        `"${e.lateCount || 0}"`,
+        `"${e.isShortOf40Hours ? `-${e.shortDisplay}` : "Met 40h"}"`
     ]);
 
-    return [headers.join(","), ...rows.map(r => r.join(","))].join("\r\n");
+    const csvParts = [
+        [headers.join(","), ...rows.map(r => r.join(","))].join("\r\n")
+    ];
+
+    // Append Late Arrivals Section
+    csvParts.push("\r\n\r\n\"--- 1. LATE ARRIVALS THIS WEEK (AFTER 10:00 AM IST) ---\"");
+    csvParts.push("\"Employee ID\",\"Full Name\",\"Department\",\"Date\",\"Clock-in Time\",\"Late By\"");
+    if (report.lateArrivals && report.lateArrivals.length > 0) {
+        report.lateArrivals.forEach(l => {
+            csvParts.push(`"${l.employeeId}","${l.fullName}","${l.department}","${l.dateFormatted}","${l.clockInTime}","${l.lateDisplay}"`);
+        });
+    } else {
+        csvParts.push("\"All active employees arrived on time this week.\"");
+    }
+
+    // Append Short of 40 Hours Section
+    csvParts.push("\r\n\r\n\"--- 2. SHORT OF 40 HOURS REQUIREMENT (< 40H) ---\"");
+    csvParts.push("\"Employee ID\",\"Full Name\",\"Department\",\"Designation\",\"Total Logged\",\"Shortage\",\"% Achieved\"");
+    if (report.shortHoursEmployees && report.shortHoursEmployees.length > 0) {
+        report.shortHoursEmployees.forEach(s => {
+            csvParts.push(`"${s.employeeId}","${s.fullName}","${s.department}","${s.designation}","${s.totalWorkDisplay}","-${s.shortDisplay}","${s.compliancePercentage}%"`);
+        });
+    } else {
+        csvParts.push("\"100% of employees fulfilled the 40-hour requirement this week.\"");
+    }
+
+    // Append Short Leaves Section
+    csvParts.push("\r\n\r\n\"--- 3. SHORT / PARTIAL LEAVES THIS WEEK ---\"");
+    csvParts.push("\"Employee ID\",\"Full Name\",\"Department\",\"Date\",\"Timing / Hours\",\"Reason\",\"Status\"");
+    if (report.shortLeaves && report.shortLeaves.length > 0) {
+        report.shortLeaves.forEach(sl => {
+            csvParts.push(`"${sl.employeeId}","${sl.fullName}","${sl.department}","${sl.dateFormatted}","${sl.partialDisplay}","${(sl.reason || "").replace(/"/g, '""')}","${sl.status}"`);
+        });
+    } else {
+        csvParts.push("\"No short or partial leaves recorded this week.\"");
+    }
+
+    return csvParts.join("\r\n");
 };
 
 /**
@@ -453,7 +735,9 @@ export const generateMonthlyCsv = (report) => {
         ...weekHeaders,
         "Total Monthly Hours",
         "Total Breaks",
-        "Total Overtime"
+        "Total Overtime",
+        "Late Occurrences",
+        "Monthly Shortage"
     ];
 
     const rows = report.employees.map(e => {
@@ -466,11 +750,50 @@ export const generateMonthlyCsv = (report) => {
             ...weekCols,
             `"${e.totalWorkDisplay}"`,
             `"${e.totalBreakDisplay}"`,
-            `"${e.totalOvertimeDisplay}"`
+            `"${e.totalOvertimeDisplay}"`,
+            `"${e.lateCount || 0}"`,
+            `"${e.isShortOfMonthlyTarget ? `-${e.shortDisplay}` : "Met Target"}"`
         ];
     });
 
-    return [headers.join(","), ...rows.map(r => r.join(","))].join("\r\n");
+    const csvParts = [
+        [headers.join(","), ...rows.map(r => r.join(","))].join("\r\n")
+    ];
+
+    // Append Late Arrivals Section
+    csvParts.push("\r\n\r\n\"--- 1. LATE ARRIVALS THIS MONTH (AFTER 10:00 AM IST) ---\"");
+    csvParts.push("\"Employee ID\",\"Full Name\",\"Department\",\"Date\",\"Clock-in Time\",\"Late By\"");
+    if (report.lateArrivals && report.lateArrivals.length > 0) {
+        report.lateArrivals.forEach(l => {
+            csvParts.push(`"${l.employeeId}","${l.fullName}","${l.department}","${l.dateFormatted}","${l.clockInTime}","${l.lateDisplay}"`);
+        });
+    } else {
+        csvParts.push("\"All active employees arrived on time this month.\"");
+    }
+
+    // Append Short Hours Section
+    csvParts.push("\r\n\r\n\"--- 2. SHORT OF MONTHLY STANDARD HOURS ---\"");
+    csvParts.push("\"Employee ID\",\"Full Name\",\"Department\",\"Designation\",\"Total Logged\",\"Shortage\",\"% Achieved\"");
+    if (report.shortHoursEmployees && report.shortHoursEmployees.length > 0) {
+        report.shortHoursEmployees.forEach(s => {
+            csvParts.push(`"${s.employeeId}","${s.fullName}","${s.department}","${s.designation}","${s.totalWorkDisplay}","-${s.shortDisplay}","${s.compliancePercentage}%"`);
+        });
+    } else {
+        csvParts.push("\"100% of employees fulfilled the monthly hour requirements.\"");
+    }
+
+    // Append Short Leaves Section
+    csvParts.push("\r\n\r\n\"--- 3. SHORT / PARTIAL LEAVES THIS MONTH ---\"");
+    csvParts.push("\"Employee ID\",\"Full Name\",\"Department\",\"Date\",\"Timing / Hours\",\"Reason\",\"Status\"");
+    if (report.shortLeaves && report.shortLeaves.length > 0) {
+        report.shortLeaves.forEach(sl => {
+            csvParts.push(`"${sl.employeeId}","${sl.fullName}","${sl.department}","${sl.dateFormatted}","${sl.partialDisplay}","${(sl.reason || "").replace(/"/g, '""')}","${sl.status}"`);
+        });
+    } else {
+        csvParts.push("\"No short or partial leaves recorded this month.\"");
+    }
+
+    return csvParts.join("\r\n");
 };
 
 /**
@@ -568,7 +891,7 @@ export const exportMonthlyReportCsv = async (req, res) => {
  * Note: Raw full employee table is NOT embedded in the email per requirement; Excel spreadsheet is attached!
  */
 export const generateWeeklyEmailHtml = (report, filename) => {
-    const { weekRange, summary } = report;
+    const { weekRange, summary, lateArrivals = [], shortHoursEmployees = [], shortLeaves = [] } = report;
     const frontendUrl = (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/+$/, "");
 
     // Top overtime employees if any
@@ -590,6 +913,147 @@ export const generateWeeklyEmailHtml = (report, filename) => {
             `).join("")}
         </div>
     ` : "";
+
+    // 1. Who was late this week & time
+    const lateArrivalsHtml = lateArrivals.length > 0 ? `
+        <div style="background-color: #fff1f2; border: 1.5px solid #fecdd3; border-radius: 14px; padding: 14px 16px; margin: 10px 14px 14px; box-sizing: border-box;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; border-bottom: 1px solid #fecdd3; padding-bottom: 6px;">
+                <div style="font-size: 11px; font-weight: 800; color: #9f1239; text-transform: uppercase; letter-spacing: 0.5px;">
+                    ⏰ 1. Late Arrivals This Week (${lateArrivals.length})
+                </div>
+                <span style="background-color: #ffe4e6; color: #9f1239; font-size: 10px; font-weight: 800; padding: 2px 8px; border-radius: 12px;">
+                    After 10:00 AM IST
+                </span>
+            </div>
+            <table width="100%" cellpadding="0" cellspacing="0" border="0" style="width: 100%; border-collapse: collapse; font-size: 11.5px;">
+                <thead>
+                    <tr style="color: #881337; font-size: 10px; text-transform: uppercase; letter-spacing: 0.3px; border-bottom: 1px solid #fecdd3;">
+                        <th align="left" style="padding: 4px 6px 6px 0; font-weight: 700;">Employee</th>
+                        <th align="left" style="padding: 4px 6px 6px; font-weight: 700;">Day</th>
+                        <th align="center" style="padding: 4px 6px 6px; font-weight: 700;">Clock In</th>
+                        <th align="right" style="padding: 4px 0 6px 6px; font-weight: 700;">Late By</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${lateArrivals.map((l, idx) => `
+                        <tr style="border-bottom: ${idx === lateArrivals.length - 1 ? 'none' : '1px dashed #ffe4e6'}; color: #4c0519;">
+                            <td style="padding: 6px 6px 6px 0; vertical-align: middle;">
+                                <strong>${l.fullName}</strong>
+                                <span style="font-size: 10px; color: #9f1239; display: block; opacity: 0.85;">${l.department} · ${l.employeeId}</span>
+                            </td>
+                            <td style="padding: 6px; vertical-align: middle; white-space: nowrap; font-size: 11px;">
+                                ${l.dateFormatted}
+                            </td>
+                            <td align="center" style="padding: 6px; vertical-align: middle; white-space: nowrap; font-weight: 700; color: #881337;">
+                                ${l.clockInTime}
+                            </td>
+                            <td align="right" style="padding: 6px 0 6px 6px; vertical-align: middle; white-space: nowrap; font-weight: 800; color: #e11d48;">
+                                ${l.lateDisplay}
+                            </td>
+                        </tr>
+                    `).join("")}
+                </tbody>
+            </table>
+        </div>
+    ` : `
+        <div style="background-color: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 12px; padding: 10px 14px; margin: 10px 14px 12px; box-sizing: border-box; font-size: 11.5px; color: #166534;">
+            ✅ <strong>1. Late Arrivals:</strong> Zero late arrivals recorded this week — all team members arrived on time!
+        </div>
+    `;
+
+    // 2. Who is short of 40 hours this week
+    const shortHoursHtml = shortHoursEmployees.length > 0 ? `
+        <div style="background-color: #fffbeb; border: 1.5px solid #fde68a; border-radius: 14px; padding: 14px 16px; margin: 0 14px 14px; box-sizing: border-box;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; border-bottom: 1px solid #fde68a; padding-bottom: 6px;">
+                <div style="font-size: 11px; font-weight: 800; color: #92400e; text-transform: uppercase; letter-spacing: 0.5px;">
+                    ⏳ 2. Short of 40 Hours Requirement (${shortHoursEmployees.length})
+                </div>
+                <span style="background-color: #fef3c7; color: #92400e; font-size: 10px; font-weight: 800; padding: 2px 8px; border-radius: 12px;">
+                    Standard Target: 40h
+                </span>
+            </div>
+            <table width="100%" cellpadding="0" cellspacing="0" border="0" style="width: 100%; border-collapse: collapse; font-size: 11.5px;">
+                <thead>
+                    <tr style="color: #78350f; font-size: 10px; text-transform: uppercase; letter-spacing: 0.3px; border-bottom: 1px solid #fde68a;">
+                        <th align="left" style="padding: 4px 6px 6px 0; font-weight: 700;">Employee</th>
+                        <th align="center" style="padding: 4px 6px 6px; font-weight: 700;">Logged</th>
+                        <th align="center" style="padding: 4px 6px 6px; font-weight: 700;">Shortage</th>
+                        <th align="right" style="padding: 4px 0 6px 6px; font-weight: 700;">% Achieved</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${shortHoursEmployees.map((s, idx) => `
+                        <tr style="border-bottom: ${idx === shortHoursEmployees.length - 1 ? 'none' : '1px dashed #fef3c7'}; color: #451a03;">
+                            <td style="padding: 6px 6px 6px 0; vertical-align: middle;">
+                                <strong>${s.fullName}</strong>
+                                <span style="font-size: 10px; color: #92400e; display: block; opacity: 0.85;">${s.department} · ${s.employeeId}</span>
+                            </td>
+                            <td align="center" style="padding: 6px; vertical-align: middle; white-space: nowrap; font-weight: 700; color: #0f172a;">
+                                ${s.totalWorkDisplay}
+                            </td>
+                            <td align="center" style="padding: 6px; vertical-align: middle; white-space: nowrap; font-weight: 800; color: #b45309;">
+                                -${s.shortDisplay}
+                            </td>
+                            <td align="right" style="padding: 6px 0 6px 6px; vertical-align: middle; white-space: nowrap; font-weight: 800; color: ${s.compliancePercentage < 75 ? '#dc2626' : '#d97706'};">
+                                ${s.compliancePercentage}%
+                            </td>
+                        </tr>
+                    `).join("")}
+                </tbody>
+            </table>
+        </div>
+    ` : `
+        <div style="background-color: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 12px; padding: 10px 14px; margin: 0 14px 12px; box-sizing: border-box; font-size: 11.5px; color: #166534;">
+            🎉 <strong>2. 40-Hour Compliance:</strong> 100% of active team members fulfilled or exceeded the 40-hour weekly standard!
+        </div>
+    `;
+
+    // 3. Who were on short leave this week
+    const shortLeavesHtml = shortLeaves.length > 0 ? `
+        <div style="background-color: #f0f9ff; border: 1.5px solid #bae6fd; border-radius: 14px; padding: 14px 16px; margin: 0 14px 14px; box-sizing: border-box;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; border-bottom: 1px solid #bae6fd; padding-bottom: 6px;">
+                <div style="font-size: 11px; font-weight: 800; color: #0369a1; text-transform: uppercase; letter-spacing: 0.5px;">
+                    📋 3. Short / Partial Leaves This Week (${shortLeaves.length})
+                </div>
+                <span style="background-color: #e0f2fe; color: #0369a1; font-size: 10px; font-weight: 800; padding: 2px 8px; border-radius: 12px;">
+                    Partial Day Leaves
+                </span>
+            </div>
+            <table width="100%" cellpadding="0" cellspacing="0" border="0" style="width: 100%; border-collapse: collapse; font-size: 11.5px;">
+                <thead>
+                    <tr style="color: #075985; font-size: 10px; text-transform: uppercase; letter-spacing: 0.3px; border-bottom: 1px solid #bae6fd;">
+                        <th align="left" style="padding: 4px 6px 6px 0; font-weight: 700;">Employee</th>
+                        <th align="left" style="padding: 4px 6px 6px; font-weight: 700;">Date</th>
+                        <th align="center" style="padding: 4px 6px 6px; font-weight: 700;">Duration</th>
+                        <th align="right" style="padding: 4px 0 6px 6px; font-weight: 700;">Reason</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${shortLeaves.map((sl, idx) => `
+                        <tr style="border-bottom: ${idx === shortLeaves.length - 1 ? 'none' : '1px dashed #e0f2fe'}; color: #082f49;">
+                            <td style="padding: 6px 6px 6px 0; vertical-align: middle;">
+                                <strong>${sl.fullName}</strong>
+                                <span style="font-size: 10px; color: #0369a1; display: block; opacity: 0.85;">${sl.department} · ${sl.employeeId}</span>
+                            </td>
+                            <td style="padding: 6px; vertical-align: middle; white-space: nowrap; font-size: 11px;">
+                                ${sl.dateFormatted}
+                            </td>
+                            <td align="center" style="padding: 6px; vertical-align: middle; white-space: nowrap; font-weight: 700; color: #0284c7;">
+                                ${sl.partialDisplay}
+                            </td>
+                            <td align="right" style="padding: 6px 0 6px 6px; vertical-align: middle; font-size: 11px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                                ${sl.reason}
+                            </td>
+                        </tr>
+                    `).join("")}
+                </tbody>
+            </table>
+        </div>
+    ` : `
+        <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 10px 14px; margin: 0 14px 12px; box-sizing: border-box; font-size: 11.5px; color: #64748b;">
+            ℹ️ <strong>3. Short Leaves:</strong> No partial or short leaves recorded this week.
+        </div>
+    `;
 
     return `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; width: 100%; margin: 0 auto; padding: 12px 6px; background-color: #f1f5f9; color: #1e293b; box-sizing: border-box; -webkit-text-size-adjust: 100%;">
@@ -641,6 +1105,15 @@ export const generateWeeklyEmailHtml = (report, filename) => {
 
             ${overtimeSnippet}
 
+            <!-- 1. Late Arrivals Section -->
+            ${lateArrivalsHtml}
+
+            <!-- 2. Short of 40 Hours Section -->
+            ${shortHoursHtml}
+
+            <!-- 3. Short Leaves Section -->
+            ${shortLeavesHtml}
+
             <!-- Excel Export Card Banner (Requirement: Excel sheet export option on mail) -->
             <div style="padding: 6px 14px 18px; box-sizing: border-box;">
                 <div style="background: linear-gradient(135deg, #f0fdf4 0%, #ecfdf5 100%); border: 1.5px solid #a7f3d0; border-radius: 14px; padding: 18px 14px; text-align: center; box-sizing: border-box;">
@@ -649,7 +1122,7 @@ export const generateWeeklyEmailHtml = (report, filename) => {
                         Complete Employee Attendance Excel Sheet Attached
                     </h3>
                     <p style="margin: 6px 0 14px; font-size: 12px; color: #047857; line-height: 1.4;">
-                        The full employee attendance report (with daily hours, breaks, and overtime) for <strong>${summary.totalEmployees} active team members</strong> has been compiled into the attached Excel spreadsheet (<strong>${filename}</strong>).
+                        The full employee attendance report (with daily hours, breaks, overtime, late arrival details &amp; short leaves) for <strong>${summary.totalEmployees} active team members</strong> has been compiled into the attached Excel spreadsheet (<strong>${filename}</strong>).
                     </p>
 
                     <div style="text-align: center;">
@@ -676,8 +1149,164 @@ export const generateWeeklyEmailHtml = (report, filename) => {
  * Helper to generate Monthly HTML Email (Clean Executive Summary with Excel Export Card)
  */
 export const generateMonthlyEmailHtml = (report, filename) => {
-    const { monthName, summary } = report;
+    const { monthName, summary, lateArrivals = [], shortHoursEmployees = [], shortLeaves = [] } = report;
     const frontendUrl = (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/+$/, "");
+
+    // 1. Monthly Late Arrivals
+    const lateArrivalsHtml = lateArrivals.length > 0 ? `
+        <div style="background-color: #fff1f2; border: 1.5px solid #fecdd3; border-radius: 14px; padding: 14px 16px; margin: 10px 14px 14px; box-sizing: border-box;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; border-bottom: 1px solid #fecdd3; padding-bottom: 6px;">
+                <div style="font-size: 11px; font-weight: 800; color: #9f1239; text-transform: uppercase; letter-spacing: 0.5px;">
+                    ⏰ 1. Late Arrivals This Month (${lateArrivals.length})
+                </div>
+                <span style="background-color: #ffe4e6; color: #9f1239; font-size: 10px; font-weight: 800; padding: 2px 8px; border-radius: 12px;">
+                    After 10:00 AM IST
+                </span>
+            </div>
+            <table width="100%" cellpadding="0" cellspacing="0" border="0" style="width: 100%; border-collapse: collapse; font-size: 11.5px;">
+                <thead>
+                    <tr style="color: #881337; font-size: 10px; text-transform: uppercase; letter-spacing: 0.3px; border-bottom: 1px solid #fecdd3;">
+                        <th align="left" style="padding: 4px 6px 6px 0; font-weight: 700;">Employee</th>
+                        <th align="left" style="padding: 4px 6px 6px; font-weight: 700;">Date</th>
+                        <th align="center" style="padding: 4px 6px 6px; font-weight: 700;">Clock In</th>
+                        <th align="right" style="padding: 4px 0 6px 6px; font-weight: 700;">Late By</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${lateArrivals.slice(0, 10).map((l, idx) => `
+                        <tr style="border-bottom: ${idx === Math.min(lateArrivals.length, 10) - 1 ? 'none' : '1px dashed #ffe4e6'}; color: #4c0519;">
+                            <td style="padding: 6px 6px 6px 0; vertical-align: middle;">
+                                <strong>${l.fullName}</strong>
+                                <span style="font-size: 10px; color: #9f1239; display: block; opacity: 0.85;">${l.department} · ${l.employeeId}</span>
+                            </td>
+                            <td style="padding: 6px; vertical-align: middle; white-space: nowrap; font-size: 11px;">
+                                ${l.dateFormatted}
+                            </td>
+                            <td align="center" style="padding: 6px; vertical-align: middle; white-space: nowrap; font-weight: 700; color: #881337;">
+                                ${l.clockInTime}
+                            </td>
+                            <td align="right" style="padding: 6px 0 6px 6px; vertical-align: middle; white-space: nowrap; font-weight: 800; color: #e11d48;">
+                                ${l.lateDisplay}
+                            </td>
+                        </tr>
+                    `).join("")}
+                </tbody>
+            </table>
+            ${lateArrivals.length > 10 ? `
+                <div style="font-size: 10.5px; color: #9f1239; text-align: center; margin-top: 8px; font-weight: 700;">
+                    + ${lateArrivals.length - 10} more entries in attached Excel spreadsheet
+                </div>
+            ` : ""}
+        </div>
+    ` : `
+        <div style="background-color: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 12px; padding: 10px 14px; margin: 10px 14px 12px; box-sizing: border-box; font-size: 11.5px; color: #166534;">
+            ✅ <strong>1. Late Arrivals:</strong> Zero late arrivals recorded this month!
+        </div>
+    `;
+
+    // 2. Monthly Short Hours
+    const shortHoursHtml = shortHoursEmployees.length > 0 ? `
+        <div style="background-color: #fffbeb; border: 1.5px solid #fde68a; border-radius: 14px; padding: 14px 16px; margin: 0 14px 14px; box-sizing: border-box;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; border-bottom: 1px solid #fde68a; padding-bottom: 6px;">
+                <div style="font-size: 11px; font-weight: 800; color: #92400e; text-transform: uppercase; letter-spacing: 0.5px;">
+                    ⏳ 2. Short of Monthly Target Hours (${shortHoursEmployees.length})
+                </div>
+                <span style="background-color: #fef3c7; color: #92400e; font-size: 10px; font-weight: 800; padding: 2px 8px; border-radius: 12px;">
+                    Monthly Expectation
+                </span>
+            </div>
+            <table width="100%" cellpadding="0" cellspacing="0" border="0" style="width: 100%; border-collapse: collapse; font-size: 11.5px;">
+                <thead>
+                    <tr style="color: #78350f; font-size: 10px; text-transform: uppercase; letter-spacing: 0.3px; border-bottom: 1px solid #fde68a;">
+                        <th align="left" style="padding: 4px 6px 6px 0; font-weight: 700;">Employee</th>
+                        <th align="center" style="padding: 4px 6px 6px; font-weight: 700;">Logged</th>
+                        <th align="center" style="padding: 4px 6px 6px; font-weight: 700;">Shortage</th>
+                        <th align="right" style="padding: 4px 0 6px 6px; font-weight: 700;">% Achieved</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${shortHoursEmployees.slice(0, 10).map((s, idx) => `
+                        <tr style="border-bottom: ${idx === Math.min(shortHoursEmployees.length, 10) - 1 ? 'none' : '1px dashed #fef3c7'}; color: #451a03;">
+                            <td style="padding: 6px 6px 6px 0; vertical-align: middle;">
+                                <strong>${s.fullName}</strong>
+                                <span style="font-size: 10px; color: #92400e; display: block; opacity: 0.85;">${s.department} · ${s.employeeId}</span>
+                            </td>
+                            <td align="center" style="padding: 6px; vertical-align: middle; white-space: nowrap; font-weight: 700; color: #0f172a;">
+                                ${s.totalWorkDisplay}
+                            </td>
+                            <td align="center" style="padding: 6px; vertical-align: middle; white-space: nowrap; font-weight: 800; color: #b45309;">
+                                -${s.shortDisplay}
+                            </td>
+                            <td align="right" style="padding: 6px 0 6px 6px; vertical-align: middle; white-space: nowrap; font-weight: 800; color: ${s.compliancePercentage < 75 ? '#dc2626' : '#d97706'};">
+                                ${s.compliancePercentage}%
+                            </td>
+                        </tr>
+                    `).join("")}
+                </tbody>
+            </table>
+            ${shortHoursEmployees.length > 10 ? `
+                <div style="font-size: 10.5px; color: #92400e; text-align: center; margin-top: 8px; font-weight: 700;">
+                    + ${shortHoursEmployees.length - 10} more entries in attached Excel spreadsheet
+                </div>
+            ` : ""}
+        </div>
+    ` : `
+        <div style="background-color: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 12px; padding: 10px 14px; margin: 0 14px 12px; box-sizing: border-box; font-size: 11.5px; color: #166534;">
+            🎉 <strong>2. Monthly Compliance:</strong> 100% of active team members met or exceeded their monthly work hours!
+        </div>
+    `;
+
+    // 3. Monthly Short Leaves
+    const shortLeavesHtml = shortLeaves.length > 0 ? `
+        <div style="background-color: #f0f9ff; border: 1.5px solid #bae6fd; border-radius: 14px; padding: 14px 16px; margin: 0 14px 14px; box-sizing: border-box;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; border-bottom: 1px solid #bae6fd; padding-bottom: 6px;">
+                <div style="font-size: 11px; font-weight: 800; color: #0369a1; text-transform: uppercase; letter-spacing: 0.5px;">
+                    📋 3. Short / Partial Leaves This Month (${shortLeaves.length})
+                </div>
+                <span style="background-color: #e0f2fe; color: #0369a1; font-size: 10px; font-weight: 800; padding: 2px 8px; border-radius: 12px;">
+                    Partial Day Requests
+                </span>
+            </div>
+            <table width="100%" cellpadding="0" cellspacing="0" border="0" style="width: 100%; border-collapse: collapse; font-size: 11.5px;">
+                <thead>
+                    <tr style="color: #075985; font-size: 10px; text-transform: uppercase; letter-spacing: 0.3px; border-bottom: 1px solid #bae6fd;">
+                        <th align="left" style="padding: 4px 6px 6px 0; font-weight: 700;">Employee</th>
+                        <th align="left" style="padding: 4px 6px 6px; font-weight: 700;">Date</th>
+                        <th align="center" style="padding: 4px 6px 6px; font-weight: 700;">Duration</th>
+                        <th align="right" style="padding: 4px 0 6px 6px; font-weight: 700;">Reason</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${shortLeaves.slice(0, 10).map((sl, idx) => `
+                        <tr style="border-bottom: ${idx === Math.min(shortLeaves.length, 10) - 1 ? 'none' : '1px dashed #e0f2fe'}; color: #082f49;">
+                            <td style="padding: 6px 6px 6px 0; vertical-align: middle;">
+                                <strong>${sl.fullName}</strong>
+                                <span style="font-size: 10px; color: #0369a1; display: block; opacity: 0.85;">${sl.department} · ${sl.employeeId}</span>
+                            </td>
+                            <td style="padding: 6px; vertical-align: middle; white-space: nowrap; font-size: 11px;">
+                                ${sl.dateFormatted}
+                            </td>
+                            <td align="center" style="padding: 6px; vertical-align: middle; white-space: nowrap; font-weight: 700; color: #0284c7;">
+                                ${sl.partialDisplay}
+                            </td>
+                            <td align="right" style="padding: 6px 0 6px 6px; vertical-align: middle; font-size: 11px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                                ${sl.reason}
+                            </td>
+                        </tr>
+                    `).join("")}
+                </tbody>
+            </table>
+            ${shortLeaves.length > 10 ? `
+                <div style="font-size: 10.5px; color: #0369a1; text-align: center; margin-top: 8px; font-weight: 700;">
+                    + ${shortLeaves.length - 10} more entries in attached Excel spreadsheet
+                </div>
+            ` : ""}
+        </div>
+    ` : `
+        <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 10px 14px; margin: 0 14px 12px; box-sizing: border-box; font-size: 11.5px; color: #64748b;">
+            ℹ️ <strong>3. Short Leaves:</strong> No partial or short leaves recorded this month.
+        </div>
+    `;
 
     return `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; width: 100%; margin: 0 auto; padding: 12px 6px; background-color: #f1f5f9; color: #1e293b; box-sizing: border-box; -webkit-text-size-adjust: 100%;">
@@ -726,6 +1355,15 @@ export const generateMonthlyEmailHtml = (report, filename) => {
                     </tr>
                 </table>
             </div>
+
+            <!-- 1. Late Arrivals Section -->
+            ${lateArrivalsHtml}
+
+            <!-- 2. Short Hours Section -->
+            ${shortHoursHtml}
+
+            <!-- 3. Short Leaves Section -->
+            ${shortLeavesHtml}
 
             <!-- Excel Export Card Banner -->
             <div style="padding: 6px 14px 18px; box-sizing: border-box;">
@@ -848,7 +1486,7 @@ export const sendWeeklyReportEmail = async (req, res) => {
         const csvContent = generateWeeklyCsv(report);
         const subject = `Weekly Work & Attendance Report (${report.weekRange.formatted})`;
         const htmlBody = generateWeeklyEmailHtml(report, filename);
-        const snippet = `Weekly report for ${report.weekRange.formatted}: Total Work Logged ${report.summary.totalWorkDisplay}, Overtime ${report.summary.totalOvertimeDisplay}. Excel sheet attached.`;
+        const snippet = `Weekly report for ${report.weekRange.formatted}: Total Work ${report.summary.totalWorkDisplay}, Overtime ${report.summary.totalOvertimeDisplay}, ${report.summary.lateArrivalsCount || 0} Late, ${report.summary.shortHoursCount || 0} Short of 40h, ${report.summary.shortLeavesCount || 0} Short Leaves. Excel sheet attached.`;
 
         const result = await dispatchReportToGlobalAdmins({
             subject,
@@ -889,7 +1527,7 @@ export const sendMonthlyReportEmail = async (req, res) => {
         const csvContent = generateMonthlyCsv(report);
         const subject = `Monthly Work & Attendance Summary (${report.monthName})`;
         const htmlBody = generateMonthlyEmailHtml(report, filename);
-        const snippet = `Monthly summary for ${report.monthName}: Total Work Logged ${report.summary.totalWorkDisplay}, Overtime ${report.summary.totalOvertimeDisplay}. Excel sheet attached.`;
+        const snippet = `Monthly summary for ${report.monthName}: Total Work ${report.summary.totalWorkDisplay}, Overtime ${report.summary.totalOvertimeDisplay}, ${report.summary.lateArrivalsCount || 0} Late, ${report.summary.shortHoursCount || 0} Short of Target, ${report.summary.shortLeavesCount || 0} Short Leaves. Excel sheet attached.`;
 
         const result = await dispatchReportToGlobalAdmins({
             subject,
