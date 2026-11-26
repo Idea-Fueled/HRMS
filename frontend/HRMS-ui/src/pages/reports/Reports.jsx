@@ -219,10 +219,26 @@ const Reports = () => {
         return filteredEmployees.slice(startIndex, startIndex + PAGE_SIZE);
     }, [filteredEmployees, currentPage]);
 
-    // Export to CSV
+    // Export to CSV with full breakdown (Late Arrivals, Short of 40h/Target, Short Leaves)
     const handleExportCSV = () => {
         if (viewMode === "weekly" && weeklyData) {
-            const headers = ["Employee ID,Name,Department,Designation,Mon Work,Tue Work,Wed Work,Thu Work,Fri Work,Total Work Hours,Total Breaks,Total Overtime,Days Present"];
+            const headers = [
+                "Employee ID",
+                "Name",
+                "Department",
+                "Designation",
+                "Mon Work",
+                "Tue Work",
+                "Wed Work",
+                "Thu Work",
+                "Fri Work",
+                "Total Work Hours",
+                "Total Breaks",
+                "Total Overtime",
+                "Days Present",
+                "Late Occurrences",
+                "Short of 40h"
+            ];
             const rows = filteredEmployees.map(e => [
                 `"${e.employeeId}"`,
                 `"${e.fullName}"`,
@@ -236,21 +252,63 @@ const Reports = () => {
                 `"${e.totalWorkDisplay}"`,
                 `"${e.totalBreakDisplay}"`,
                 `"${e.totalOvertimeDisplay}"`,
-                `"${e.daysPresent}"`
+                `"${e.daysPresent}"`,
+                `"${e.lateCount || 0}"`,
+                `"${e.isShortOf40Hours ? `-${e.shortDisplay}` : 'Met 40h'}"`
             ].join(","));
 
-            const csvContent = "data:text/csv;charset=utf-8," + [headers, ...rows].join("\n");
-            const encodedUri = encodeURI(csvContent);
+            const csvSections = [
+                headers.join(",") + "\r\n" + rows.join("\r\n")
+            ];
+
+            // 1. Late Arrivals Section
+            csvSections.push("\r\n\r\n\"--- 1. LATE ARRIVALS THIS WEEK (AFTER 10:00 AM IST) ---\"");
+            csvSections.push("\"Employee ID\",\"Full Name\",\"Department\",\"Date\",\"Clock-in Time\",\"Late By\"");
+            if (weeklyData.lateArrivals && weeklyData.lateArrivals.length > 0) {
+                weeklyData.lateArrivals.forEach(l => {
+                    csvSections.push(`"${l.employeeId}","${l.fullName}","${l.department}","${l.dateFormatted}","${l.clockInTime}","${l.lateDisplay}"`);
+                });
+            } else {
+                csvSections.push("\"All active employees arrived on time this week.\"");
+            }
+
+            // 2. Short of 40h Section
+            csvSections.push("\r\n\r\n\"--- 2. SHORT OF 40 HOURS REQUIREMENT (< 40H) ---\"");
+            csvSections.push("\"Employee ID\",\"Full Name\",\"Department\",\"Designation\",\"Total Logged\",\"Shortage\",\"% Achieved\"");
+            if (weeklyData.shortHoursEmployees && weeklyData.shortHoursEmployees.length > 0) {
+                weeklyData.shortHoursEmployees.forEach(s => {
+                    csvSections.push(`"${s.employeeId}","${s.fullName}","${s.department}","${s.designation}","${s.totalWorkDisplay}","-${s.shortDisplay}","${s.compliancePercentage}%"`);
+                });
+            } else {
+                csvSections.push("\"100% of employees fulfilled the 40-hour requirement this week.\"");
+            }
+
+            // 3. Short Leaves Section
+            csvSections.push("\r\n\r\n\"--- 3. SHORT / PARTIAL LEAVES THIS WEEK ---\"");
+            csvSections.push("\"Employee ID\",\"Full Name\",\"Department\",\"Date\",\"Timing / Hours\",\"Reason\",\"Status\"");
+            if (weeklyData.shortLeaves && weeklyData.shortLeaves.length > 0) {
+                weeklyData.shortLeaves.forEach(sl => {
+                    csvSections.push(`"${sl.employeeId}","${sl.fullName}","${sl.department}","${sl.dateFormatted}","${sl.partialDisplay}","${(sl.reason || '').replace(/"/g, '""')}","${sl.status}"`);
+                });
+            } else {
+                csvSections.push("\"No short or partial leaves recorded this week.\"");
+            }
+
+            const blob = new Blob([csvSections.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+            const url = URL.createObjectURL(blob);
             const link = document.createElement("a");
-            link.setAttribute("href", encodedUri);
+            link.setAttribute("href", url);
             link.setAttribute("download", `Weekly_Report_${weeklyData.weekRange.mondayStr}_to_${weeklyData.weekRange.fridayStr}.csv`);
             document.body.appendChild(link);
             link.click();
             document.body.removeChild(link);
-            toast.success("Weekly report downloaded as CSV.");
+            URL.revokeObjectURL(url);
+            toast.success("Weekly report downloaded with late arrivals, shortage & short leaves.");
         } else if (viewMode === "monthly" && monthlyData) {
             const weekHeaders = monthlyData.weeks.map(w => w.shortLabel).join(",");
-            const headers = [`Employee ID,Name,Department,Designation,${weekHeaders},Total Work Hours,Total Breaks,Total Overtime`];
+            const headers = [
+                `Employee ID,Name,Department,Designation,${weekHeaders},Total Work Hours,Total Breaks,Total Overtime,Late Occurrences,Monthly Shortage`
+            ];
             const rows = filteredEmployees.map(e => {
                 const weekCols = e.weeks.map(w => `"${w.workDisplay}"`).join(",");
                 return [
@@ -261,19 +319,59 @@ const Reports = () => {
                     weekCols,
                     `"${e.totalWorkDisplay}"`,
                     `"${e.totalBreakDisplay}"`,
-                    `"${e.totalOvertimeDisplay}"`
+                    `"${e.totalOvertimeDisplay}"`,
+                    `"${e.lateCount || 0}"`,
+                    `"${e.isShortOfTarget ? `-${e.shortDisplay}` : 'Met Target'}"`
                 ].join(",");
             });
 
-            const csvContent = "data:text/csv;charset=utf-8," + [headers, ...rows].join("\n");
-            const encodedUri = encodeURI(csvContent);
+            const csvSections = [
+                headers.join(",") + "\r\n" + rows.join("\r\n")
+            ];
+
+            // 1. Late Arrivals Section
+            csvSections.push("\r\n\r\n\"--- 1. LATE ARRIVALS THIS MONTH (AFTER 10:00 AM IST) ---\"");
+            csvSections.push("\"Employee ID\",\"Full Name\",\"Department\",\"Date\",\"Clock-in Time\",\"Late By\"");
+            if (monthlyData.lateArrivals && monthlyData.lateArrivals.length > 0) {
+                monthlyData.lateArrivals.forEach(l => {
+                    csvSections.push(`"${l.employeeId}","${l.fullName}","${l.department}","${l.dateFormatted}","${l.clockInTime}","${l.lateDisplay}"`);
+                });
+            } else {
+                csvSections.push("\"All active employees arrived on time this month.\"");
+            }
+
+            // 2. Short Hours Section
+            csvSections.push("\r\n\r\n\"--- 2. EMPLOYEES SHORT OF MONTHLY STANDARD HOURS ---\"");
+            csvSections.push("\"Employee ID\",\"Full Name\",\"Department\",\"Designation\",\"Total Logged\",\"Target\",\"Shortage\",\"% Achieved\"");
+            if (monthlyData.shortHoursEmployees && monthlyData.shortHoursEmployees.length > 0) {
+                monthlyData.shortHoursEmployees.forEach(s => {
+                    csvSections.push(`"${s.employeeId}","${s.fullName}","${s.department}","${s.designation}","${s.totalWorkDisplay}","${s.targetHoursDisplay}","-${s.shortDisplay}","${s.compliancePercentage}%"`);
+                });
+            } else {
+                csvSections.push("\"100% of employees fulfilled the monthly hours standard.\"");
+            }
+
+            // 3. Short Leaves Section
+            csvSections.push("\r\n\r\n\"--- 3. SHORT / PARTIAL LEAVES THIS MONTH ---\"");
+            csvSections.push("\"Employee ID\",\"Full Name\",\"Department\",\"Date\",\"Timing / Hours\",\"Reason\",\"Status\"");
+            if (monthlyData.shortLeaves && monthlyData.shortLeaves.length > 0) {
+                monthlyData.shortLeaves.forEach(sl => {
+                    csvSections.push(`"${sl.employeeId}","${sl.fullName}","${sl.department}","${sl.dateFormatted}","${sl.partialDisplay}","${(sl.reason || '').replace(/"/g, '""')}","${sl.status}"`);
+                });
+            } else {
+                csvSections.push("\"No short or partial leaves recorded this month.\"");
+            }
+
+            const blob = new Blob([csvSections.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+            const url = URL.createObjectURL(blob);
             const link = document.createElement("a");
-            link.setAttribute("href", encodedUri);
+            link.setAttribute("href", url);
             link.setAttribute("download", `Monthly_Report_${monthlyData.monthName.replace(/\s+/g, '_')}.csv`);
             document.body.appendChild(link);
             link.click();
             document.body.removeChild(link);
-            toast.success("Monthly report downloaded as CSV.");
+            URL.revokeObjectURL(url);
+            toast.success("Monthly report downloaded with late arrivals, shortage & short leaves.");
         }
     };
 
