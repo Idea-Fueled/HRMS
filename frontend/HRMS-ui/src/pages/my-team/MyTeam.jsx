@@ -954,17 +954,19 @@ const getPunchShiftDateStr = (timestamp) => {
     const d = new Date(timestamp);
     if (isNaN(d.getTime())) return null;
     const istTimeStr = d.toLocaleTimeString("en-US", { timeZone: "Asia/Kolkata", hour12: false });
-    const istHour = parseInt(istTimeStr.split(":")[0], 10);
+    const parts = istTimeStr.split(":");
+    const istHour = parseInt(parts[0], 10);
+    const istMinute = parseInt(parts[1] || "0", 10);
     const istDateStr = d.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-    if (istHour < 5) {
-        // Punches after 12:00 AM midnight up to 05:00 AM belong to the previous day's shift
+    // Any punch between 12:00 AM (00:00) and 07:30 AM belongs to the previous day's shift
+    if (istHour < 7 || (istHour === 7 && istMinute <= 30)) {
         const prev = new Date(d.getTime() - 24 * 3600 * 1000);
         return prev.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
     }
     return istDateStr;
 };
 
-const TeamLogAuditModal = ({ isOpen, onClose, row, memberName, historyList = [] }) => {
+const TeamLogAuditModal = ({ isOpen, onClose, row, memberName, historyList = [], assignedShift = null }) => {
     useEffect(() => {
         if (!isOpen) return;
         const handleKeyDown = (e) => {
@@ -987,7 +989,7 @@ const TeamLogAuditModal = ({ isOpen, onClose, row, memberName, historyList = [] 
 
     let rawLogs = Array.isArray(row?.logs) ? [...row.logs] : [];
 
-    // Resilient fallback: If the employee punched after 12:00 AM (up to 05:00 AM), check if the next calendar day's record in historyList has those punches
+    // Resilient fallback: If the employee punched after 12:00 AM (up to 07:30 AM), check if the next calendar day's record in historyList has those punches
     if (targetDateStr && Array.isArray(historyList) && historyList.length > 0) {
         const [ty, tm, td] = targetDateStr.split("-").map(Number);
         const nextDateObj = new Date(Date.UTC(ty, tm - 1, td + 1, 0, 0, 0, 0));
@@ -1072,6 +1074,16 @@ const TeamLogAuditModal = ({ isOpen, onClose, row, memberName, historyList = [] 
     const biometricPairs = buildPairs(biometricLogs, row?.timeStr || "10:00 AM", "Active / In Office");
     const webPairs = buildPairs(webLogs, "—", "Active / Working Remotely");
 
+    const shiftDisplay = (() => {
+        const s = assignedShift || row?.assignedShift || row?.shift;
+        if (s) {
+            const name = s.name ? `${s.name} ` : "";
+            const time = s.startTime && s.endTime ? `(${s.startTime} – ${s.endTime})` : (s.timing || "");
+            if (name || time) return `${name}${time}`.trim();
+        }
+        return "General Day Shift (09:30 AM – 06:30 PM)";
+    })();
+
     const modalContent = (
         <div 
             className="fixed inset-0 z-[999999] flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 select-none animate-fadeIn"
@@ -1100,7 +1112,7 @@ const TeamLogAuditModal = ({ isOpen, onClose, row, memberName, historyList = [] 
                             )}
                         </div>
                         <p className="text-xs font-semibold text-slate-500 mt-0.5">
-                            Employee: <span className="text-[#2D79C7] font-bold">{memberName}</span> • Shift: <span className="text-slate-700 font-mono font-bold">10:00 AM – 07:00 PM</span>
+                            Employee: <span className="text-[#2D79C7] font-bold">{memberName}</span> • Shift: <span className="text-slate-700 font-mono font-bold">{shiftDisplay}</span>
                         </p>
                     </div>
                     <button
@@ -1266,6 +1278,7 @@ export const TeamMemberAttendanceHistory = ({ member, onBack, hideBack = false, 
     const [holidaysList, setHolidaysList] = useState([]);
     const [leavesList, setLeavesList] = useState([]);
     const [selectedAuditRow, setSelectedAuditRow] = useState(null);
+    const [fetchedShift, setFetchedShift] = useState(null);
     const [searchQuery, setSearchQuery] = useState("");
     const [is24Hour, setIs24Hour] = useState(false);
 
@@ -1316,6 +1329,9 @@ export const TeamMemberAttendanceHistory = ({ member, onBack, hideBack = false, 
 
                 if (attRes.status === "fulfilled" && attRes.value?.data?.success && Array.isArray(attRes.value.data.attendances)) {
                     setHistoryList(attRes.value.data.attendances);
+                    if (attRes.value.data.assignedShift) {
+                        setFetchedShift(attRes.value.data.assignedShift);
+                    }
                 } else {
                     setHistoryList([]);
                 }
@@ -1788,6 +1804,7 @@ export const TeamMemberAttendanceHistory = ({ member, onBack, hideBack = false, 
                     row={selectedAuditRow}
                     memberName={member.name}
                     historyList={historyList}
+                    assignedShift={member?.assignedShift || fetchedShift}
                 />
 
                 {/* Header Controls */}

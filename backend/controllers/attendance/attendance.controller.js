@@ -1,6 +1,7 @@
 import Attendance from "../../models/attendance/attendance.model.js";
 import Leave from "../../models/leaves/leave.model.js";
 import User from "../../models/users/user.model.js";
+import Shift from "../../models/shifts/shift.model.js";
 import Email from "../../models/emails/email.model.js";
 import { emitToUser } from "../../socket/socket.js";
 import { dispatchExternalEmail } from "../../services/email.service.js";
@@ -505,9 +506,12 @@ export const clockOut = async (req, res) => {
             ]
         }).sort({ date: -1, updatedAt: -1 });
 
-        // Fallback for cross-midnight night-shift: check if yesterday has an unclosed clock-in (especially between 12 AM and 5 AM)
-        const currentIstHour = parseInt(new Date().toLocaleTimeString("en-US", { timeZone: "Asia/Kolkata", hour12: false }).split(":")[0], 10);
-        if (!attendance || currentIstHour < 5 || (attendance && !attendance.isWebClockedIn && (!attendance.logs || attendance.logs.length === 0))) {
+        // Fallback for cross-midnight night-shift: check if yesterday has an unclosed clock-in (especially between 12 AM and 7:30 AM)
+        const istTimeParts = new Date().toLocaleTimeString("en-US", { timeZone: "Asia/Kolkata", hour12: false }).split(":");
+        const currentIstHour = parseInt(istTimeParts[0], 10);
+        const currentIstMinute = parseInt(istTimeParts[1] || "0", 10);
+        const isNightWindow = currentIstHour < 7 || (currentIstHour === 7 && currentIstMinute <= 30);
+        if (!attendance || isNightWindow || (attendance && !attendance.isWebClockedIn && (!attendance.logs || attendance.logs.length === 0))) {
             const yesterdayDate = new Date(Date.now() - 24 * 3600 * 1000);
             const yesterdayStr = yesterdayDate.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
             const [yy, ym, yd] = yesterdayStr.split("-").map(Number);
@@ -618,14 +622,17 @@ export const getTodayAttendance = async (req, res) => {
             if (user) userObjId = user._id;
         }
 
-        const currentIstHour = parseInt(new Date().toLocaleTimeString("en-US", { timeZone: "Asia/Kolkata", hour12: false }).split(":")[0], 10);
+        const todayIstParts = new Date().toLocaleTimeString("en-US", { timeZone: "Asia/Kolkata", hour12: false }).split(":");
+        const currentIstHour = parseInt(todayIstParts[0], 10);
+        const currentIstMinute = parseInt(todayIstParts[1] || "0", 10);
+        const isNightWindow = currentIstHour < 7 || (currentIstHour === 7 && currentIstMinute <= 30);
         const yesterdayDate = new Date(Date.now() - 24 * 3600 * 1000);
         const yesterdayStr = yesterdayDate.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
         const [yy, ym, yd] = yesterdayStr.split("-").map(Number);
         const yesterdayUtc = new Date(Date.UTC(yy, ym - 1, yd, 0, 0, 0, 0));
 
-        // Clean up any stale web clock-in flags from earlier days (preserve yesterday's shift if currently between 12 AM and 5 AM)
-        const cleanCutoff = currentIstHour < 5 ? yesterdayUtc : todayUtc;
+        // Clean up any stale web clock-in flags from earlier days (preserve yesterday's shift if currently in night shift window)
+        const cleanCutoff = isNightWindow ? yesterdayUtc : todayUtc;
         await Attendance.updateMany(
             { employeeId: userObjId, date: { $lt: cleanCutoff }, isWebClockedIn: true },
             { $set: { isWebClockedIn: false } }
@@ -639,8 +646,8 @@ export const getTodayAttendance = async (req, res) => {
             ]
         }).sort({ date: -1, updatedAt: -1 });
 
-        // If currently between 12 AM and 5 AM and today's record has no punches or doesn't exist, check yesterday's ongoing shift
-        if (currentIstHour < 5 && (!attendance || (!attendance.firstClockIn && (!attendance.logs || attendance.logs.length === 0)))) {
+        // If currently in night shift window (12 AM to 7:30 AM) and today's record has no punches or doesn't exist, check yesterday's ongoing shift
+        if (isNightWindow && (!attendance || (!attendance.firstClockIn && (!attendance.logs || attendance.logs.length === 0)))) {
             const yestIstStart = new Date(Date.UTC(yy, ym - 1, yd, 0, 0, 0) - (5.5 * 3600 * 1000));
             const yestIstEnd = new Date(yestIstStart.getTime() + 24 * 3600 * 1000 - 1);
             const candidate = await Attendance.findOne({
@@ -735,14 +742,17 @@ export const getTodayLogs = async (req, res) => {
             if (user) userObjId = user._id;
         }
 
-        const currentIstHour = parseInt(new Date().toLocaleTimeString("en-US", { timeZone: "Asia/Kolkata", hour12: false }).split(":")[0], 10);
+        const todayIstParts = new Date().toLocaleTimeString("en-US", { timeZone: "Asia/Kolkata", hour12: false }).split(":");
+        const currentIstHour = parseInt(todayIstParts[0], 10);
+        const currentIstMinute = parseInt(todayIstParts[1] || "0", 10);
+        const isNightWindow = currentIstHour < 7 || (currentIstHour === 7 && currentIstMinute <= 30);
         const yesterdayDate = new Date(Date.now() - 24 * 3600 * 1000);
         const yesterdayStr = yesterdayDate.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
         const [yy, ym, yd] = yesterdayStr.split("-").map(Number);
         const yesterdayUtc = new Date(Date.UTC(yy, ym - 1, yd, 0, 0, 0, 0));
 
-        // Clean up any stale web clock-in flags from earlier days (preserve yesterday's shift if currently between 12 AM and 5 AM)
-        const cleanCutoff = currentIstHour < 5 ? yesterdayUtc : todayUtc;
+        // Clean up any stale web clock-in flags from earlier days (preserve yesterday's shift if currently in night shift window)
+        const cleanCutoff = isNightWindow ? yesterdayUtc : todayUtc;
         await Attendance.updateMany(
             { employeeId: userObjId, date: { $lt: cleanCutoff }, isWebClockedIn: true },
             { $set: { isWebClockedIn: false } }
@@ -756,8 +766,8 @@ export const getTodayLogs = async (req, res) => {
             ]
         }).sort({ date: -1, updatedAt: -1 });
 
-        // If currently between 12 AM and 5 AM and today's record has no punches or doesn't exist, check yesterday's ongoing shift
-        if (currentIstHour < 5 && (!attendance || (!attendance.firstClockIn && (!attendance.logs || attendance.logs.length === 0)))) {
+        // If currently in night shift window (12 AM to 7:30 AM) and today's record has no punches or doesn't exist, check yesterday's ongoing shift
+        if (isNightWindow && (!attendance || (!attendance.firstClockIn && (!attendance.logs || attendance.logs.length === 0)))) {
             const yestIstStart = new Date(Date.UTC(yy, ym - 1, yd, 0, 0, 0) - (5.5 * 3600 * 1000));
             const yestIstEnd = new Date(yestIstStart.getTime() + 24 * 3600 * 1000 - 1);
             const candidate = await Attendance.findOne({
@@ -1218,8 +1228,18 @@ export const getEmployeeAttendanceHistory = async (req, res) => {
             cleanedAttendances.push(attObj);
         }
 
+        let assignedShift = await Shift.findOne({ assignedEmployees: userObjId })
+            .select("name code startTime endTime breakMinutes workingDays")
+            .lean();
+        if (!assignedShift) {
+            assignedShift = await Shift.findOne({ code: "GEN-01" })
+                .select("name code startTime endTime breakMinutes workingDays")
+                .lean() || await Shift.findOne().select("name code startTime endTime breakMinutes workingDays").lean();
+        }
+
         return res.status(200).json({
             success: true,
+            assignedShift,
             attendances: cleanedAttendances
         });
     } catch (error) {
@@ -1646,53 +1666,18 @@ export const syncBiometricPunches = async (req, res) => {
 
             for (const punchDate of punches) {
                 const istTimeStr = punchDate.toLocaleTimeString("en-US", { timeZone: "Asia/Kolkata", hour12: false });
-                const istHour = parseInt(istTimeStr.split(":")[0], 10);
+                const istParts = istTimeStr.split(":");
+                const istHour = parseInt(istParts[0], 10);
+                const istMinute = parseInt(istParts[1] || "0", 10);
                 const currentIstDateStr = punchDate.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }); // YYYY-MM-DD
 
                 let assignedDateStr = currentIstDateStr;
 
-                // For late night punches or shifts extending past midnight:
-                // Any punch between 12:00 AM (00:00) and 05:00 AM IST strictly belongs to the previous day's shift.
-                // Punches between 05:00 AM and 07:00 AM belong to yesterday's shift if within 14 hours of an evening punch.
-                if (istHour < 5) {
+                // For late night punches or night shifts extending past midnight (e.g. 6 PM - 6 AM):
+                // Any punch between 12:00 AM (00:00) and 07:30 AM IST strictly belongs to the previous day's shift.
+                if (istHour < 7 || (istHour === 7 && istMinute <= 30)) {
                     const prevDate = new Date(punchDate.getTime() - 24 * 3600 * 1000);
                     assignedDateStr = prevDate.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-                } else if (istHour < 7) {
-                    const prevDate = new Date(punchDate.getTime() - 24 * 3600 * 1000);
-                    const prevIstDateStr = prevDate.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-                    const prevGroupKey = `${user._id.toString()}_${prevIstDateStr}`;
-
-                    // Check if user has an evening punch in current batch on the previous day within 14 hours
-                    const hasBatchEveningPunch = groupedMap.has(prevGroupKey) && 
-                        groupedMap.get(prevGroupKey).punches.some(p => {
-                            const diffHours = (punchDate.getTime() - p.getTime()) / (3600 * 1000);
-                            return diffHours > 0 && diffHours <= 14;
-                        });
-
-                    if (hasBatchEveningPunch) {
-                        assignedDateStr = prevIstDateStr;
-                    } else {
-                        // Check DB for yesterday's attendance record
-                        const [py, pm, pd] = prevIstDateStr.split("-").map(Number);
-                        const prevDateObj = new Date(Date.UTC(py, pm - 1, pd, 0, 0, 0, 0));
-                        const prevIstDayStart = new Date(Date.UTC(py, pm - 1, pd, 0, 0, 0) - (5.5 * 3600 * 1000));
-                        const prevIstDayEnd = new Date(prevIstDayStart.getTime() + 24 * 3600 * 1000 - 1);
-                        const prevRecord = await Attendance.findOne({
-                            employeeId: user._id,
-                            $or: [
-                                { date: prevDateObj },
-                                { date: { $gte: prevIstDayStart, $lte: prevIstDayEnd } }
-                            ]
-                        }).lean();
-                        if (prevRecord && prevRecord.logs && prevRecord.logs.length > 0) {
-                            const lastPrevLog = prevRecord.logs[prevRecord.logs.length - 1];
-                            const lastPrevTime = new Date(lastPrevLog.timestamp).getTime();
-                            const diffHours = (punchDate.getTime() - lastPrevTime) / (3600 * 1000);
-                            if (diffHours > 0 && diffHours <= 14) {
-                                assignedDateStr = prevIstDateStr;
-                            }
-                        }
-                    }
                 }
 
                 const groupKey = `${user._id.toString()}_${assignedDateStr}`;
@@ -1864,9 +1849,12 @@ export const syncBiometricPunches = async (req, res) => {
                 const src = (l.source || "").toLowerCase();
                 if (src === "biometric") return false;
                 const d = new Date(l.timestamp);
-                const h = parseInt(d.toLocaleTimeString("en-US", { timeZone: "Asia/Kolkata", hour12: false }).split(":")[0], 10);
+                const p = d.toLocaleTimeString("en-US", { timeZone: "Asia/Kolkata", hour12: false }).split(":");
+                const h = parseInt(p[0], 10);
+                const m = parseInt(p[1] || "0", 10);
                 const lDate = d.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-                const logShiftDate = h < 5 ? new Date(d.getTime() - 24 * 3600 * 1000).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) : lDate;
+                const isNight = h < 7 || (h === 7 && m <= 30);
+                const logShiftDate = isNight ? new Date(d.getTime() - 24 * 3600 * 1000).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) : lDate;
                 return logShiftDate === istDateStr;
             });
 

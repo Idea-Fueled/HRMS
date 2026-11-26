@@ -2204,7 +2204,8 @@ export const EmployeeProfile = () => {
                             dept: employee?.department?.name || employee?.department || "General",
                             designation: employee?.designation || "Employee",
                             avatar: employee?.avatar || employee?.profilePicture,
-                            profilePicture: employee?.profilePicture || employee?.avatar
+                            profilePicture: employee?.profilePicture || employee?.avatar,
+                            assignedShift: employee?.assignedShift
                         }}
                         hideBack={true}
                         extraActions={
