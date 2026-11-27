@@ -548,8 +548,6 @@ export const clockOut = async (req, res) => {
             });
         }
 
-        const currentTime = new Date();
-
         attendance.logs.push({
             action: "clock_out",
             timestamp: currentTime,
