@@ -1397,16 +1397,31 @@ export const generateMonthlyEmailHtml = (report, filename) => {
  * Dispatch Report Email to Global Admins (via SMTP and in-app Mailbox with CSV attachment)
  */
 export const dispatchReportToGlobalAdmins = async ({ subject, htmlBody, snippet, reportType, csvContent, filename }) => {
-    const globalAdmins = await User.find({
-        role: "global_admin"
+    // Explicit recipients specified by organization: anirudh.joshi@ideafueled.com & rishabh.loomba@ideafueled.com
+    const targetEmails = [
+        "anirudh.joshi@ideafueled.com",
+        "rishabh.loomba@ideafueled.com",
+        "rishabhloomba860@gmail.com"
+    ];
+
+    const recipients = await User.find({
+        email: { $in: targetEmails.map(e => new RegExp(`^${e}$`, "i")) }
     }).select("_id email fullName firstName lastName").lean();
 
-    if (!globalAdmins || globalAdmins.length === 0) {
-        console.warn("No Global Admins found to send report email.");
-        return { count: 0 };
-    }
+    // Prepare list of emails for external SMTP dispatch
+    const adminEmails = [];
+    targetEmails.forEach(target => {
+        const found = recipients.find(r => r.email && r.email.toLowerCase() === target.toLowerCase());
+        const emailToAdd = found ? found.email : target;
+        if (!adminEmails.includes(emailToAdd)) {
+            adminEmails.push(emailToAdd);
+        }
+    });
 
-    const adminEmails = globalAdmins.map(a => a.email).filter(Boolean);
+    if (adminEmails.length === 0) {
+        console.warn("No recipients found to send report email.");
+        return { count: 0, recipients: [] };
+    }
 
     // 1. External SMTP Email Dispatch with CSV attachment
     try {
@@ -1427,11 +1442,11 @@ export const dispatchReportToGlobalAdmins = async ({ subject, htmlBody, snippet,
         console.error("External email dispatch error:", smtpErr.message);
     }
 
-    // 2. Deliver into in-app Mailbox / Inbox for each Global Admin
+    // 2. Deliver into in-app Mailbox / Inbox for each recipient
     const dataUrl = `data:text/csv;charset=utf-8;base64,${Buffer.from(csvContent).toString("base64")}`;
     const fileSize = Buffer.byteLength(csvContent, "utf8");
 
-    for (const admin of globalAdmins) {
+    for (const recipient of recipients) {
         try {
             await Email.create({
                 senderEmail: "system@ideafueled.com",
@@ -1442,15 +1457,15 @@ export const dispatchReportToGlobalAdmins = async ({ subject, htmlBody, snippet,
                 snippet: snippet || subject,
                 recipients: [
                     {
-                        user: admin._id,
-                        email: admin.email,
-                        name: admin.fullName || `${admin.firstName || ""} ${admin.lastName || ""}`.trim() || "Admin"
+                        user: recipient._id,
+                        email: recipient.email,
+                        name: recipient.fullName || `${recipient.firstName || ""} ${recipient.lastName || ""}`.trim() || "Recipient"
                     }
                 ],
                 userStates: [
                     {
-                        user: admin._id,
-                        email: admin.email,
+                        user: recipient._id,
+                        email: recipient.email,
                         folder: "inbox",
                         isRead: false
                     }
@@ -1466,11 +1481,11 @@ export const dispatchReportToGlobalAdmins = async ({ subject, htmlBody, snippet,
                 ]
             });
         } catch (dbErr) {
-            console.error(`Failed to deliver report email into mailbox for ${admin.email}:`, dbErr.message);
+            console.error(`Failed to deliver report email into mailbox for ${recipient.email}:`, dbErr.message);
         }
     }
 
-    return { count: globalAdmins.length, recipients: adminEmails };
+    return { count: adminEmails.length, recipients: adminEmails };
 };
 
 /**
