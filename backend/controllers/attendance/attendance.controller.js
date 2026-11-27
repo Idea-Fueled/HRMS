@@ -1845,12 +1845,13 @@ export const syncBiometricPunches = async (req, res) => {
                 return logShiftDate === istDateStr;
             });
 
-            // Resilient Safeguard: If employee submitted a Daily Work Plan or clocked in on this day,
-            // but web logs were previously wiped by an older sync, auto-reconstruct the initial web clock-in from createdAt
-            if (existingWebLogs.length === 0 && existing?.dailyWorkPlan && existing?.createdAt) {
-                const createdIstDate = new Date(existing.createdAt).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-                if (createdIstDate === istDateStr) {
-                    existingWebLogs.push({
+            // Resilient Safeguard: If employee submitted a Daily Work Plan or clocked in on this shift day,
+            // but initial web clock-in was previously wiped by an older sync, auto-reconstruct the initial web clock-in from createdAt
+            const hasWebClockIn = existingWebLogs.some(l => l.action === "clock_in");
+            if (!hasWebClockIn && existing?.dailyWorkPlan && existing?.createdAt) {
+                const { shiftDateStr: createdShiftDate } = getShiftDateForPunch(existing.createdAt, assignedShift);
+                if (createdShiftDate === istDateStr) {
+                    existingWebLogs.unshift({
                         action: "clock_in",
                         timestamp: new Date(existing.createdAt),
                         source: "web"
