@@ -26,11 +26,11 @@ export const getAllShifts = async (req, res) => {
                 {
                     name: "Morning Flex Shift",
                     code: "FLEX-AM",
-                    startTime: "08:00 AM",
-                    endTime: "05:00 PM",
+                    startTime: "Anytime",
+                    endTime: "Anytime",
                     breakMinutes: 60,
                     workingDays: ["Mon", "Tue", "Wed", "Thu", "Fri"],
-                    description: "Early flex shift for operations and support leads.",
+                    description: "Early flex shift for operations and support leads. Flexible punch timings with daily reset at 12:00 AM midnight.",
                     assignedEmployees: []
                 },
                 {

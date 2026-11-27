@@ -2128,7 +2128,7 @@ export const EmployeeProfile = () => {
                                 <div className="flex items-center gap-2 flex-wrap">
                                     <span className="text-[#1E1E1E] text-sm font-bold block">
                                         {employee?.assignedShift 
-                                            ? `${employee.assignedShift.name} (${employee.assignedShift.startTime} – ${employee.assignedShift.endTime})` 
+                                            ? `${employee.assignedShift.name} (${(employee.assignedShift.startTime === "Anytime" || (employee.assignedShift.code && employee.assignedShift.code.includes("FLEX")) || (employee.assignedShift.name && employee.assignedShift.name.toLowerCase().includes("flex"))) ? "Anytime" : `${employee.assignedShift.startTime} – ${employee.assignedShift.endTime}`})` 
                                             : "General Day Shift (09:30 AM – 06:30 PM)"}
                                     </span>
                                     {employee?.assignedShift?.code && (

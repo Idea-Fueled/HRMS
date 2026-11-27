@@ -1079,7 +1079,8 @@ const TeamLogAuditModal = ({ isOpen, onClose, row, memberName, historyList = [],
         const s = assignedShift || row?.assignedShift || row?.shift;
         if (s) {
             const name = s.name ? `${s.name} ` : "";
-            const time = s.startTime && s.endTime ? `(${s.startTime} – ${s.endTime})` : (s.timing || "");
+            const isFlex = (s.startTime === "Anytime" || (s.code && s.code.includes("FLEX")) || (s.name && s.name.toLowerCase().includes("flex")));
+            const time = isFlex ? "(Anytime)" : (s.startTime && s.endTime ? `(${s.startTime} – ${s.endTime})` : (s.timing || ""));
             if (name || time) return `${name}${time}`.trim();
         }
         return "General Day Shift (09:30 AM – 06:30 PM)";

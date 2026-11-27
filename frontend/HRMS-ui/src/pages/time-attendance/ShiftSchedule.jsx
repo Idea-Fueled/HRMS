@@ -207,6 +207,19 @@ export const ShiftSchedule = () => {
         setAssignModalOpen(true);
     };
 
+    const formatShiftTimings = (s) => {
+        if (!s) return "—";
+        const name = (s.name || "").toLowerCase();
+        const code = (s.code || "").toUpperCase();
+        if (code.includes("FLEX") || name.includes("flex") || s.startTime === "Anytime" || s.endTime === "Anytime") {
+            return "Anytime";
+        }
+        if (s.startTime && s.endTime) {
+            return `${s.startTime} - ${s.endTime}`;
+        }
+        return s.startTime || s.endTime || "Anytime";
+    };
+
     const handleCreateShiftSubmit = async (e) => {
         e.preventDefault();
         if (!shiftForm.name.trim() || !shiftForm.code.trim()) {
@@ -476,7 +489,7 @@ export const ShiftSchedule = () => {
                                             </div>
 
                                             <div className="mt-2 text-[11px] text-gray-500 font-medium flex items-center justify-between">
-                                                <span>{shift.startTime} - {shift.endTime}</span>
+                                                <span>{formatShiftTimings(shift)}</span>
                                                 <span className="text-gray-400">{assignedCount} Assigned</span>
                                             </div>
                                         </div>
@@ -549,7 +562,7 @@ export const ShiftSchedule = () => {
                                 <div className="bg-[#F8FAFC] border border-[#E5E7EB] rounded-xl p-4">
                                     <span className="text-gray-400 text-[10px] font-bold uppercase tracking-wider block">Shift Timings</span>
                                     <div className="text-[#1E1E1E] text-sm font-bold font-mono mt-1">
-                                        {selectedShift.startTime} - {selectedShift.endTime}
+                                        {formatShiftTimings(selectedShift)}
                                     </div>
                                 </div>
 
