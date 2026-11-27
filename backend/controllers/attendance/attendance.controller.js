@@ -42,16 +42,15 @@ export const clockIn = async (req, res) => {
             ]
         }).sort({ date: -1, updatedAt: -1 });
 
-        // A clock-in is only the FIRST clock-in of the day if no clock-in has happened yet today
-        const hasAlreadyClockedIn = Boolean(
+        // A clock-in is only the FIRST web clock-in of the day if no web clock-in has happened yet today
+        const hasWebClockedIn = Boolean(
             attendance && (
-                attendance.firstClockIn ||
-                (attendance.logs || []).some(l => l.action === "clock_in") ||
+                (attendance.logs || []).some(l => (l.source === "web" || l.source === "wfh") && l.action === "clock_in") ||
                 (attendance.dailyWorkPlan && attendance.dailyWorkPlan.replace(/<[^>]*>/g, "").trim().length >= 20)
             )
         );
 
-        const isFirstWebClockIn = !hasAlreadyClockedIn;
+        const isFirstWebClockIn = !hasWebClockedIn;
 
         const cleanWorkPlan = dailyWorkPlan ? dailyWorkPlan.replace(/<!--[\s\S]*?-->/g, "").trim() : "";
 
@@ -629,10 +628,7 @@ export const getTodayAttendance = async (req, res) => {
         // 1. Check if employee has an active open session across shift boundary (< 20 hours old)
         let activeWebRecord = await Attendance.findOne({
             employeeId: userObjId,
-            $or: [
-                { isWebClockedIn: true },
-                { "logs.action": "clock_in" }
-            ],
+            isWebClockedIn: true,
             $or: [
                 { updatedAt: { $gte: twentyHoursAgo } },
                 { firstClockIn: { $gte: twentyHoursAgo } }
@@ -753,10 +749,7 @@ export const getTodayLogs = async (req, res) => {
         // 1. Check if employee has an active open session across shift boundary (< 20 hours old)
         let activeWebRecord = await Attendance.findOne({
             employeeId: userObjId,
-            $or: [
-                { isWebClockedIn: true },
-                { "logs.action": "clock_in" }
-            ],
+            isWebClockedIn: true,
             $or: [
                 { updatedAt: { $gte: twentyHoursAgo } },
                 { firstClockIn: { $gte: twentyHoursAgo } }

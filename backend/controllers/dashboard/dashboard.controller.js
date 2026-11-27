@@ -3,6 +3,7 @@ import Attendance from "../../models/attendance/attendance.model.js";
 import Holiday from "../../models/holidays/holidays.model.js";
 import Leave from "../../models/leaves/leave.model.js";
 import Post from "../../models/posts/post.model.js";
+import { getEmployeeShift, getShiftDateForPunch } from "../../utils/shiftHelper.js";
 
 export const getDashboardData = async (req, res) => {
     try {
@@ -20,20 +21,15 @@ export const getDashboardData = async (req, res) => {
             });
         }
 
-        // Today's Date & Attendance (aligned with IST timezone matching attendance controller)
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-
-        const istDateStr = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-        const [y, m, d] = istDateStr.split("-").map(Number);
-        const todayUtc = new Date(Date.UTC(y, m - 1, d, 0, 0, 0, 0));
-        const istDayStart = new Date(Date.UTC(y, m - 1, d, 0, 0, 0) - (5.5 * 3600 * 1000));
-        const istDayEnd = new Date(istDayStart.getTime() + 24 * 3600 * 1000 - 1);
+        // Today's Date & Attendance (aligned with shift engine matching attendance controller)
+        const currentTime = new Date();
+        const userShift = await getEmployeeShift(employeeId);
+        const { shiftDateUtc, istDayStart, istDayEnd } = getShiftDateForPunch(currentTime, userShift);
 
         const attendance = await Attendance.findOne({
             employeeId,
             $or: [
-                { date: todayUtc },
+                { date: shiftDateUtc },
                 { date: { $gte: istDayStart, $lte: istDayEnd } }
             ]
         }).sort({ date: -1, updatedAt: -1 });

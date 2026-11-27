@@ -842,14 +842,8 @@ const LiveClockCard = ({ onOpenPartialLeave, todayAttendance, onOpenClockInModal
         (webLogs.length > 0 && webLogs[webLogs.length - 1].action === "clock_in")
     );
 
-    // Has employee already clocked in at least once today?
-    const hasAlreadyClockedInToday = Boolean(
-        todayAttendance?.dailyWorkPlan ||
-        todayAttendance?.firstClockIn ||
-        (todayAttendance?.logs || []).some(l => l.action === "clock_in")
-    );
-
-    const hasWebClockedInToday = hasAlreadyClockedInToday;
+    // Has employee already completed a web clock-in session today?
+    const hasWebClockedInToday = (webLogs || []).some(l => l.action === "clock_in");
 
     const punctuality = calculatePunctualityStatus(todayAttendance?.firstClockIn, user?.department, user, todayAttendance?.assignedShift || user?.shift);
 
@@ -864,8 +858,8 @@ const LiveClockCard = ({ onOpenPartialLeave, todayAttendance, onOpenClockInModal
         if (isClockedIn) {
             onClockOut();
         } else {
-            if (hasAlreadyClockedInToday) {
-                // Already clocked in earlier today: 1-click direct clock in! Modal must NOT open.
+            if (hasWebClockedInToday) {
+                // Already did first web clock-in today (submitted plan): 1-click direct clock in! Modal must NOT open.
                 if (onDirectClockIn) onDirectClockIn();
                 else onOpenClockInModal();
             } else {
@@ -5030,6 +5024,13 @@ const Me = () => {
         if (employeeId) {
             fetchTodayAttendance();
         }
+
+        const onAttendanceUpdated = () => {
+            fetchTodayAttendance();
+            fetchAttendanceHistory();
+        };
+        window.addEventListener("hrms:attendance-updated", onAttendanceUpdated);
+        return () => window.removeEventListener("hrms:attendance-updated", onAttendanceUpdated);
     }, [employeeId]);
 
     const handleClockInSubmit = async (dailyWorkPlan) => {
@@ -5042,6 +5043,7 @@ const Me = () => {
                     setTodayAttendance(res.data.attendance);
                 }
                 await fetchTodayAttendance();
+                window.dispatchEvent(new CustomEvent("hrms:attendance-updated"));
             } else {
                 toast.error(res.data?.message || "Failed to clock in.");
             }
@@ -5061,6 +5063,7 @@ const Me = () => {
                     setTodayAttendance(res.data.attendance);
                 }
                 await fetchTodayAttendance();
+                window.dispatchEvent(new CustomEvent("hrms:attendance-updated"));
             } else {
                 toast.error(res.data?.message || "Failed to clock out.");
             }

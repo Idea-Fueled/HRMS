@@ -63,7 +63,8 @@ import {
     createHoliday,
     updateHoliday,
     deleteHoliday,
-    getLeaveSummary
+    getLeaveSummary,
+    getTodayAttendanceLogs
 } from "../../services/dashboard.service";
 import { WebClockInModal, WfhRequestModal, ApplyLeaveModal } from "../me/Me";
 
@@ -895,14 +896,8 @@ const TimeTodayCard = ({ attendance, onClockIn, onClockOut, onRefresh, employeeI
         (webLogs.length > 0 && webLogs[webLogs.length - 1].action === "clock_in")
     );
 
-    // Has employee already clocked in at least once today?
-    const hasAlreadyClockedInToday = Boolean(
-        attendance?.dailyWorkPlan ||
-        attendance?.firstClockIn ||
-        sortedLogs.some(l => l.action === "clock_in")
-    );
-
-    const hasWebClockedInToday = hasAlreadyClockedInToday;
+    // Has employee already completed a web clock-in session today?
+    const hasWebClockedInToday = (webLogs || []).some(l => l.action === "clock_in");
 
     // Check if employee is currently in office / working (latest log is clock_in across biometric or web)
     const isCurrentlyIn = lastLog ? lastLog.action === "clock_in" : false;
@@ -993,8 +988,8 @@ const TimeTodayCard = ({ attendance, onClockIn, onClockOut, onRefresh, employeeI
         if (isWebClockedIn) {
             onClockOut();
         } else {
-            if (hasAlreadyClockedInToday) {
-                // Already clocked in earlier today: 1-click direct clock in! Modal must NOT open.
+            if (hasWebClockedInToday) {
+                // Already did first web clock-in today (submitted plan): 1-click direct clock in! Modal must NOT open.
                 onClockIn("Office", "", attendance?.dailyWorkPlan || "");
             } else {
                 // First web clock in of the day: open modal to enter daily plan
@@ -1920,15 +1915,20 @@ const Dashboard = () => {
             if (!silent) setLoading(true);
             setError(null);
 
-            const [dashRes, awayRes, eventsRes, pollsRes] = await Promise.all([
+            const [dashRes, awayRes, eventsRes, pollsRes, todayAttRes] = await Promise.all([
                 getDashboardData(employeeId),
                 getAwayToday(),
                 getPeopleEvents(),
-                getPolls()
+                getPolls(),
+                getTodayAttendanceLogs(employeeId).catch(() => null)
             ]);
 
             if (dashRes.data && dashRes.data.success) {
-                setDashboardData(dashRes.data.data);
+                const liveAttendance = todayAttRes?.data?.data || dashRes.data.data.attendance;
+                setDashboardData({
+                    ...dashRes.data.data,
+                    attendance: liveAttendance
+                });
                 setPosts(dashRes.data.data.posts || []);
             }
             if (awayRes.data && awayRes.data.success) {
@@ -1972,9 +1972,16 @@ const Dashboard = () => {
             };
             window.addEventListener("focus", onFocus);
 
+            // Cross-component sync: Refresh whenever clock-in/out occurs in Me tab or anywhere
+            const onAttendanceUpdated = () => {
+                fetchDashboard(true);
+            };
+            window.addEventListener("hrms:attendance-updated", onAttendanceUpdated);
+
             return () => {
                 clearInterval(interval);
                 window.removeEventListener("focus", onFocus);
+                window.removeEventListener("hrms:attendance-updated", onAttendanceUpdated);
             };
         } else {
             setError("No employee ID found. Please log in again.");
@@ -1988,6 +1995,7 @@ const Dashboard = () => {
             if (response.data && response.data.success) {
                 toast.success(`Clocked In successfully (${workMode})!`);
                 await fetchDashboard();
+                window.dispatchEvent(new CustomEvent("hrms:attendance-updated"));
             }
         } catch (err) {
             console.error("Error clocking in:", err);
@@ -2001,6 +2009,7 @@ const Dashboard = () => {
             if (response.data && response.data.success) {
                 toast.success("Clocked Out successfully!");
                 await fetchDashboard();
+                window.dispatchEvent(new CustomEvent("hrms:attendance-updated"));
             }
         } catch (err) {
             console.error("Error clocking out:", err);
