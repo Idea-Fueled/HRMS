@@ -1434,7 +1434,7 @@ export const TeamMemberAttendanceHistory = ({ member, onBack, hideBack = false, 
             let work = record.totalWorkMinutes || 0;
             let brk = record.totalBreakMinutes || 0;
 
-            const recShift = record.assignedShift || assignedShift;
+            const recShift = record.assignedShift || member?.assignedShift || fetchedShift;
             const isFlex = Boolean(
                 recShift && (
                     (recShift.code && recShift.code.toUpperCase().includes("FLEX")) ||

@@ -2127,9 +2127,15 @@ export const EmployeeProfile = () => {
                                 <span className="text-gray-400 text-[10.5px] font-bold uppercase tracking-wider block">Assigned Shift</span>
                                 <div className="flex items-center gap-2 flex-wrap">
                                     <span className="text-[#1E1E1E] text-sm font-bold block">
-                                        {employee?.assignedShift 
-                                            ? `${employee.assignedShift.name} (${(employee.assignedShift.startTime === "Anytime" || (employee.assignedShift.code && employee.assignedShift.code.includes("FLEX")) || (employee.assignedShift.name && employee.assignedShift.name.toLowerCase().includes("flex"))) ? "Anytime" : `${employee.assignedShift.startTime} – ${employee.assignedShift.endTime}`})` 
-                                            : "General Day Shift (09:30 AM – 06:30 PM)"}
+                                        {(() => {
+                                            const s = employee?.assignedShift;
+                                            if (!s || typeof s !== "object") return "General Day Shift (09:30 AM – 06:30 PM)";
+                                            const name = s.name || "General Day Shift";
+                                            const code = (s.code || "").toUpperCase();
+                                            const isFlex = s.startTime === "Anytime" || s.endTime === "Anytime" || code.includes("FLEX") || name.toLowerCase().includes("flex");
+                                            const timing = isFlex ? "Anytime" : (s.startTime && s.endTime ? `${s.startTime} – ${s.endTime}` : "09:30 AM – 06:30 PM");
+                                            return `${name} (${timing})`;
+                                        })()}
                                     </span>
                                     {employee?.assignedShift?.code && (
                                         <span className="px-2 py-0.5 bg-blue-50 text-[#2D79C7] text-[10px] font-black rounded-md border border-blue-100 uppercase">
