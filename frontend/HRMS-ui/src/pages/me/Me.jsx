@@ -3595,7 +3595,49 @@ const PerformanceTab = () => {
     );
 };
 
-const getPunchShiftDateStr = (timestamp, isFlex = false) => {
+const parseShiftTimeToMinutes = (timeStr) => {
+    if (!timeStr || typeof timeStr !== "string") return null;
+    const clean = timeStr.trim().toUpperCase();
+    if (clean === "ANYTIME" || clean === "FLEX") return 0;
+    const match = clean.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+    if (!match) return null;
+    let hours = parseInt(match[1], 10);
+    const minutes = parseInt(match[2], 10);
+    const meridiem = match[3];
+    if (meridiem) {
+        if (meridiem === "PM" && hours < 12) hours += 12;
+        if (meridiem === "AM" && hours === 12) hours = 0;
+    }
+    return (hours * 60 + minutes) % 1440;
+};
+
+const getShiftCycleStartMinutes = (shift) => {
+    const isFlex = Boolean(
+        shift && (
+            (shift.code && shift.code.toUpperCase().includes("FLEX")) ||
+            (shift.name && shift.name.toLowerCase().includes("flex")) ||
+            shift.startTime === "Anytime"
+        )
+    );
+    if (isFlex) return 0;
+
+    let startMins = parseShiftTimeToMinutes(shift?.startTime);
+    if (startMins === null) startMins = 510; // Default General Shift: 08:30 AM
+
+    if (startMins >= 420 && startMins <= 720) {
+        // Morning / Day shift (07:00 AM to 12:00 PM) -> Cycle starts at 06:00 AM
+        return 360;
+    } else if (startMins > 720) {
+        // Afternoon / Evening / Night shift (12:01 PM to 11:59 PM) -> Cycle starts 90m before
+        return Math.max(0, startMins - 90);
+    } else if (startMins > 0) {
+        // Early morning shift (01:00 AM to 06:59 AM) -> Cycle starts 60m before
+        return Math.max(0, startMins - 60);
+    }
+    return 0;
+};
+
+const getPunchShiftDateStr = (timestamp, isFlex = false, shift = null) => {
     if (!timestamp) return null;
     const d = new Date(timestamp);
     if (isNaN(d.getTime())) return null;
@@ -3608,8 +3650,11 @@ const getPunchShiftDateStr = (timestamp, isFlex = false) => {
     const parts = istTimeStr.split(":");
     const istHour = parseInt(parts[0], 10);
     const istMinute = parseInt(parts[1] || "0", 10);
-    // Any punch between 12:00 AM (00:00) and 07:30 AM belongs to the previous day's shift
-    if (istHour < 7 || (istHour === 7 && istMinute <= 30)) {
+    const punchMinutes = (istHour || 0) * 60 + (istMinute || 0);
+
+    const cycleStartMinutes = getShiftCycleStartMinutes(shift);
+    // Any punch before the shift's cycle start minutes belongs to the previous day's shift cycle
+    if (cycleStartMinutes > 0 && punchMinutes < cycleStartMinutes) {
         const prev = new Date(d.getTime() - 24 * 3600 * 1000);
         return prev.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
     }
@@ -3667,7 +3712,7 @@ const LogAuditModal = ({ isOpen, onClose, row, todayAttendance, historyList = []
 
         if (nextRecord && Array.isArray(nextRecord.logs)) {
             nextRecord.logs.forEach(nl => {
-                if (nl.timestamp && getPunchShiftDateStr(nl.timestamp, isFlexShift) === targetDateStr) {
+                if (nl.timestamp && getPunchShiftDateStr(nl.timestamp, isFlexShift, activeShift) === targetDateStr) {
                     const exists = rawLogs.some(rl => Math.abs(new Date(rl.timestamp).getTime() - new Date(nl.timestamp).getTime()) < 2000);
                     if (!exists) {
                         rawLogs.push(nl);
@@ -3736,7 +3781,7 @@ const LogAuditModal = ({ isOpen, onClose, row, todayAttendance, historyList = []
         // Never discard logs that are already stored in the current attendance record
         const isFromCurrentRow = (row?.logs || []).some(rl => rl === l || (rl.timestamp && new Date(rl.timestamp).getTime() === new Date(l.timestamp).getTime()));
         if (!isFromCurrentRow && targetDateStr) {
-            const shiftDateStr = getPunchShiftDateStr(l.timestamp, isFlexShift);
+            const shiftDateStr = getPunchShiftDateStr(l.timestamp, isFlexShift, activeShift);
             if (shiftDateStr !== targetDateStr) return;
         }
 
@@ -4122,7 +4167,7 @@ const AttendanceLogsAndRequestsHub = ({ todayAttendance }) => {
                 if (!l.timestamp) return false;
                 if (new Date(l.timestamp).getTime() > nowLimit) return false;
                 if (!targetDateStr) return true;
-                const shiftDateStr = getPunchShiftDateStr(l.timestamp, isFlex);
+                const shiftDateStr = getPunchShiftDateStr(l.timestamp, isFlex, recShift);
                 return shiftDateStr === targetDateStr;
             });
 
