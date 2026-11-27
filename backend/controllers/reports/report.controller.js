@@ -206,6 +206,30 @@ export const computeWeeklyData = async (weekBaseDate = new Date(), departmentFil
     // Backwards compatibility for partial leaves
     const shortLeaves = weeklyLeaves.filter(l => l.rawLeaveType === "partial_leave");
 
+    // Build quick lookup for employee leaves by date: key = `${empIdStr}_${day.dateStr}`
+    const empDateLeaveMap = new Map();
+    for (const l of weeklyLeavesDocs) {
+        if (!l.employeeId) continue;
+        const empId = (l.employeeId._id || l.employeeId).toString();
+        const s = new Date(l.startDate);
+        const e = new Date(l.endDate);
+
+        days.forEach(day => {
+            const dStart = new Date(day.date);
+            dStart.setHours(0, 0, 0, 0);
+            const dEnd = new Date(day.date);
+            dEnd.setHours(23, 59, 59, 999);
+
+            if (s <= dEnd && e >= dStart) {
+                const key = `${empId}_${day.dateStr}`;
+                if (!empDateLeaveMap.has(key)) {
+                    empDateLeaveMap.set(key, []);
+                }
+                empDateLeaveMap.get(key).push(l);
+            }
+        });
+    }
+
     // Map: employeeId -> dateStr -> record
     const attendanceMap = new Map();
     for (const record of attendanceRecords) {
@@ -249,13 +273,20 @@ export const computeWeeklyData = async (weekBaseDate = new Date(), departmentFil
                 daysPresentCount++;
             }
 
+            // Check if employee has partial leave or any approved leave on this day
+            const dayLeaves = empDateLeaveMap.get(`${empIdStr}_${day.dateStr}`) || [];
+            const hasPartialLeave = dayLeaves.some(l => l.leaveType === "partial_leave");
+            const hasAnyLeave = dayLeaves.length > 0;
+
             // Check if employee arrived late (strictly after 10:00 AM IST = 600 minutes)
+            // Policy: Employees with approved partial leave (or full day leave) on this day are NOT marked as late!
+            // They are properly reported in the Leaves table instead.
             let isLate = false;
             let lateDiff = 0;
             let lateDisplay = "";
             let clockInTimeStr = "";
 
-            if (att && att.firstClockIn && !isPrashant && !isSales) {
+            if (att && att.firstClockIn && !isPrashant && !isSales && !hasPartialLeave && !hasAnyLeave) {
                 const istParts = new Intl.DateTimeFormat("en-US", {
                     timeZone: "Asia/Kolkata",
                     hour: "numeric",
@@ -315,7 +346,9 @@ export const computeWeeklyData = async (weekBaseDate = new Date(), departmentFil
                 isLate,
                 lateMinutes: lateDiff,
                 lateDisplay,
-                clockInTime: clockInTimeStr
+                clockInTime: clockInTimeStr,
+                hasPartialLeave,
+                hasLeave: hasAnyLeave
             };
 
             totalWorkMins += workMins;
@@ -535,6 +568,32 @@ export const computeMonthlyData = async (year, month, departmentFilter = "") => 
         endDate: { $gte: firstDay }
     }).populate("employeeId", "employeeId fullName firstName lastName department designation role email").lean();
 
+    // Query all approved leaves for the month for late arrivals exclusion
+    const monthlyLeavesDocs = await Leave.find({
+        status: { $in: ["approved", "manager_approved"] },
+        startDate: { $lte: lastDay },
+        endDate: { $gte: firstDay }
+    }).lean();
+
+    const monthlyEmpLeavesMap = new Map();
+    for (const l of monthlyLeavesDocs) {
+        if (!l.employeeId) continue;
+        const empId = l.employeeId.toString();
+        const s = new Date(l.startDate);
+        const e = new Date(l.endDate);
+
+        let cur = new Date(s);
+        while (cur <= e) {
+            const curDateStr = cur.toISOString().split("T")[0];
+            const key = `${empId}_${curDateStr}`;
+            if (!monthlyEmpLeavesMap.has(key)) {
+                monthlyEmpLeavesMap.set(key, []);
+            }
+            monthlyEmpLeavesMap.get(key).push(l);
+            cur.setDate(cur.getDate() + 1);
+        }
+    }
+
     const monthlyShortLeaves = monthlyShortLeavesDocs
         .filter(l => l.employeeId && !isManagementUser(l.employeeId))
         .map(l => {
@@ -592,7 +651,13 @@ export const computeMonthlyData = async (year, month, departmentFilter = "") => 
 
         // Scan all daily records for this employee for late arrivals
         records.forEach(rec => {
-            if (rec.firstClockIn && !isPrashant && !isSales) {
+            const recDate = new Date(rec.date);
+            const recDateStr = recDate.toISOString().split("T")[0];
+            const dayLeaves = monthlyEmpLeavesMap.get(`${empIdStr}_${recDateStr}`) || [];
+            const hasPartialLeave = dayLeaves.some(l => l.leaveType === "partial_leave");
+            const hasAnyLeave = dayLeaves.length > 0;
+
+            if (rec.firstClockIn && !isPrashant && !isSales && !hasPartialLeave && !hasAnyLeave) {
                 const istParts = new Intl.DateTimeFormat("en-US", {
                     timeZone: "Asia/Kolkata",
                     hour: "numeric",

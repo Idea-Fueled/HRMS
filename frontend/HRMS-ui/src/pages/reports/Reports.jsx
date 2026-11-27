@@ -171,13 +171,7 @@ const Reports = () => {
                             (e.employeeId && String(e.employeeId).toUpperCase() === "IF-015")
                         );
                         if (isPrashant) return false;
-                        return daysArr.some(d => {
-                            if (!d.firstClockIn) return false;
-                            const dt = new Date(d.firstClockIn);
-                            const h = dt.getHours();
-                            const m = dt.getMinutes();
-                            return h > 10 || (h === 10 && m > 0);
-                        });
+                        return (e.lateCount || 0) > 0 || daysArr.some(d => d.isLate);
                     }
                     if (attendanceCategory === "overtime") {
                         return (e.totalOvertimeMinutes || 0) > 0;
