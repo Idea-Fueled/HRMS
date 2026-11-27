@@ -3564,15 +3564,19 @@ const PerformanceTab = () => {
     );
 };
 
-const getPunchShiftDateStr = (timestamp) => {
+const getPunchShiftDateStr = (timestamp, isFlex = false) => {
     if (!timestamp) return null;
     const d = new Date(timestamp);
     if (isNaN(d.getTime())) return null;
+    const istDateStr = d.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    // For flexible shifts: New day starts strictly at 12:00 AM midnight (no rollover to yesterday)
+    if (isFlex) {
+        return istDateStr;
+    }
     const istTimeStr = d.toLocaleTimeString("en-US", { timeZone: "Asia/Kolkata", hour12: false });
     const parts = istTimeStr.split(":");
     const istHour = parseInt(parts[0], 10);
     const istMinute = parseInt(parts[1] || "0", 10);
-    const istDateStr = d.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
     // Any punch between 12:00 AM (00:00) and 07:30 AM belongs to the previous day's shift
     if (istHour < 7 || (istHour === 7 && istMinute <= 30)) {
         const prev = new Date(d.getTime() - 24 * 3600 * 1000);
@@ -3598,6 +3602,16 @@ const LogAuditModal = ({ isOpen, onClose, row, todayAttendance, historyList = []
 
     if (!isOpen) return null;
 
+    const activeShift = assignedShift || row?.assignedShift || todayAttendance?.assignedShift;
+    const isFlexShift = Boolean(
+        activeShift && (
+            (activeShift.code && activeShift.code.toUpperCase().includes("FLEX")) ||
+            (activeShift.name && activeShift.name.toLowerCase().includes("flex")) ||
+            activeShift.startTime === "Anytime" ||
+            activeShift.endTime === "Anytime"
+        )
+    );
+
     // Build log pairs from row's logs or todayAttendance logs (only if row is today)
     const isTodayRow = !!row?.isToday;
     let rawLogs = (row?.logs && row.logs.length > 0)
@@ -3622,7 +3636,7 @@ const LogAuditModal = ({ isOpen, onClose, row, todayAttendance, historyList = []
 
         if (nextRecord && Array.isArray(nextRecord.logs)) {
             nextRecord.logs.forEach(nl => {
-                if (nl.timestamp && getPunchShiftDateStr(nl.timestamp) === targetDateStr) {
+                if (nl.timestamp && getPunchShiftDateStr(nl.timestamp, isFlexShift) === targetDateStr) {
                     const exists = rawLogs.some(rl => Math.abs(new Date(rl.timestamp).getTime() - new Date(nl.timestamp).getTime()) < 2000);
                     if (!exists) {
                         rawLogs.push(nl);
@@ -3650,8 +3664,18 @@ const LogAuditModal = ({ isOpen, onClose, row, todayAttendance, historyList = []
                 if (l.action === "clock_in") {
                     currentIn = timeStr;
                 } else if (l.action === "clock_out") {
+                    // Fallback to row.firstClockIn if clock_in wasn't directly paired
+                    const fallbackIn = row?.firstClockIn
+                        ? new Date(row.firstClockIn).toLocaleTimeString("en-US", {
+                            timeZone: "Asia/Kolkata",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                            second: "2-digit",
+                            hour12: true
+                        })
+                        : null;
                     pairs.push({
-                        in: currentIn || "Missing",
+                        in: currentIn || fallbackIn || timeStr,
                         out: timeStr,
                         isWorking: false
                     });
@@ -3677,10 +3701,14 @@ const LogAuditModal = ({ isOpen, onClose, row, todayAttendance, historyList = []
     rawLogs.forEach(l => {
         if (!l.timestamp) return;
         if (new Date(l.timestamp).getTime() > nowLimit) return;
-        if (targetDateStr) {
-            const shiftDateStr = getPunchShiftDateStr(l.timestamp);
+        
+        // Never discard logs that are already stored in the current attendance record
+        const isFromCurrentRow = (row?.logs || []).some(rl => rl === l || (rl.timestamp && new Date(rl.timestamp).getTime() === new Date(l.timestamp).getTime()));
+        if (!isFromCurrentRow && targetDateStr) {
+            const shiftDateStr = getPunchShiftDateStr(l.timestamp, isFlexShift);
             if (shiftDateStr !== targetDateStr) return;
         }
+
         const src = (l.source || "").toLowerCase();
         // Separate web clock-in sessions and office biometric sessions
         if (src === "web" || src === "wfh") {
@@ -3698,7 +3726,7 @@ const LogAuditModal = ({ isOpen, onClose, row, todayAttendance, historyList = []
         if (s) {
             const name = s.name ? `${s.name} ` : "";
             const isFlex = (s.startTime === "Anytime" || (s.code && s.code.includes("FLEX")) || (s.name && s.name.toLowerCase().includes("flex")));
-            const time = isFlex ? "(Anytime)" : (s.startTime && s.endTime ? `(${s.startTime} – ${s.endTime})` : (s.timing || ""));
+            const time = isFlex ? "(Anytime)" : ((s.startTime && s.endTime && s.startTime !== "Anytime") ? `(${s.startTime} – ${s.endTime})` : (s.timing || "(Anytime)"));
             if (name || time) return `${name}${time}`.trim();
         }
         return "General Day Shift (09:30 AM – 06:30 PM)";
@@ -4037,6 +4065,14 @@ const AttendanceLogsAndRequestsHub = ({ todayAttendance }) => {
             let work = record.totalWorkMinutes || 0;
             let brk = record.totalBreakMinutes || 0;
 
+            const recShift = record.assignedShift || assignedShift;
+            const isFlex = Boolean(
+                recShift && (
+                    (recShift.code && recShift.code.toUpperCase().includes("FLEX")) ||
+                    (recShift.name && recShift.name.toLowerCase().includes("flex")) ||
+                    recShift.startTime === "Anytime"
+                )
+            );
             const targetDateStr = record.date
                 ? new Date(record.date).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })
                 : null;
@@ -4046,7 +4082,7 @@ const AttendanceLogsAndRequestsHub = ({ todayAttendance }) => {
                 if (!l.timestamp) return false;
                 if (new Date(l.timestamp).getTime() > nowLimit) return false;
                 if (!targetDateStr) return true;
-                const shiftDateStr = getPunchShiftDateStr(l.timestamp);
+                const shiftDateStr = getPunchShiftDateStr(l.timestamp, isFlex);
                 return shiftDateStr === targetDateStr;
             });
 
