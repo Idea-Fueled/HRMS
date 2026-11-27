@@ -1264,12 +1264,28 @@ const TeamLogAuditModal = ({ isOpen, onClose, row, memberName, historyList = [],
                                         </div>
 
                                         {/* Optional Work Plan or Note */}
-                                        {workPlanText && idx === 0 && (
-                                            <div className="mt-2.5 pt-2 border-t border-blue-100/80 text-[11px] font-sans text-slate-600">
-                                                <span className="font-bold text-[#2D79C7] block text-[10px] uppercase tracking-wide">Work Plan / Message</span>
-                                                <p className="italic mt-0.5 text-slate-700">"{workPlanText}"</p>
-                                            </div>
-                                        )}
+                                        {workPlanText && idx === 0 && (() => {
+                                            const cleanText = workPlanText.replace(/<!--[\s\S]*?-->/g, "").trim();
+                                            const hasHtml = /<[a-z][\s\S]*>/i.test(cleanText);
+
+                                            return (
+                                                <div className="mt-2.5 pt-2 border-t border-blue-100/80 text-[11px] font-sans text-slate-600">
+                                                    <span className="font-bold text-[#2D79C7] block text-[10px] uppercase tracking-wide mb-1">
+                                                        Work Plan / Message
+                                                    </span>
+                                                    {hasHtml ? (
+                                                        <div
+                                                            className="text-slate-700 text-xs leading-relaxed [&_ol]:list-decimal [&_ol]:ml-5 [&_ol]:my-1 [&_ul]:list-disc [&_ul]:ml-5 [&_ul]:my-1 [&_li]:my-0.5 [&_p]:my-0.5 [&_b]:font-semibold [&_strong]:font-semibold"
+                                                            dangerouslySetInnerHTML={{ __html: cleanText }}
+                                                        />
+                                                    ) : (
+                                                        <p className="text-slate-700 text-xs leading-relaxed whitespace-pre-wrap">
+                                                            {cleanText}
+                                                        </p>
+                                                    )}
+                                                </div>
+                                            );
+                                        })()}
                                     </div>
                                 ))}
                             </div>

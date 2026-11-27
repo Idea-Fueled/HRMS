@@ -53,10 +53,11 @@ export const clockIn = async (req, res) => {
 
         const isFirstWebClockIn = !hasAlreadyClockedIn;
 
+        const cleanWorkPlan = dailyWorkPlan ? dailyWorkPlan.replace(/<!--[\s\S]*?-->/g, "").trim() : "";
+
         // Enforce minimum 20 characters for Web Clock-in Daily Work Plan ONLY ON FIRST CLOCK-IN
         if (isFirstWebClockIn && workMode !== "Work From Home" && (source === "web" || !source)) {
-            const plan = (dailyWorkPlan || "").trim();
-            const textContent = plan.replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").trim();
+            const textContent = cleanWorkPlan.replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").trim();
             if (!textContent || textContent.length < 20) {
                 return res.status(400).json({
                     success: false,
@@ -74,7 +75,7 @@ export const clockIn = async (req, res) => {
                 isWebClockedIn: source === "web",
                 workMode: workMode || "Office",
                 wfhMessage: workMode === "Work From Home" ? (wfhMessage || "") : "",
-                dailyWorkPlan: dailyWorkPlan ? dailyWorkPlan.trim() : "",
+                dailyWorkPlan: cleanWorkPlan,
                 logs: [
                     {
                         action: "clock_in",
