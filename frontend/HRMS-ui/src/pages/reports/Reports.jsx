@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
+import * as XLSX from "xlsx";
 import {
     Calendar,
     BarChart3,
@@ -219,10 +220,13 @@ const Reports = () => {
         return filteredEmployees.slice(startIndex, startIndex + PAGE_SIZE);
     }, [filteredEmployees, currentPage]);
 
-    // Export to CSV with full breakdown (Late Arrivals, Short of 40h/Target, Short Leaves)
+    // Export to Multi-Tab Excel Workbook (.xlsx)
     const handleExportCSV = () => {
         if (viewMode === "weekly" && weeklyData) {
-            const headers = [
+            const wb = XLSX.utils.book_new();
+
+            // Tab 1: Weekly Attendance
+            const mainHeaders = [
                 "Employee ID",
                 "Name",
                 "Department",
@@ -239,139 +243,238 @@ const Reports = () => {
                 "Late Occurrences",
                 "Short of 40h"
             ];
-            const rows = filteredEmployees.map(e => [
-                `"${e.employeeId}"`,
-                `"${e.fullName}"`,
-                `"${e.department || ''}"`,
-                `"${e.designation || ''}"`,
-                `"${e.days.mon?.workDisplay || '0h'}"`,
-                `"${e.days.tue?.workDisplay || '0h'}"`,
-                `"${e.days.wed?.workDisplay || '0h'}"`,
-                `"${e.days.thu?.workDisplay || '0h'}"`,
-                `"${e.days.fri?.workDisplay || '0h'}"`,
-                `"${e.totalWorkDisplay}"`,
-                `"${e.totalBreakDisplay}"`,
-                `"${e.totalOvertimeDisplay}"`,
-                `"${e.daysPresent}"`,
-                `"${e.lateCount || 0}"`,
-                `"${e.isShortOf40Hours ? `-${e.shortDisplay}` : 'Met 40h'}"`
-            ].join(","));
+            const mainRows = filteredEmployees.map(e => [
+                e.employeeId || "",
+                e.fullName || "",
+                e.department || "",
+                e.designation || "",
+                e.days?.mon?.workDisplay || "0h",
+                e.days?.tue?.workDisplay || "0h",
+                e.days?.wed?.workDisplay || "0h",
+                e.days?.thu?.workDisplay || "0h",
+                e.days?.fri?.workDisplay || "0h",
+                e.totalWorkDisplay || "0h",
+                e.totalBreakDisplay || "0h",
+                e.totalOvertimeDisplay || "0h",
+                e.daysPresent || 0,
+                e.lateCount || 0,
+                e.isShortOf40Hours ? `-${e.shortDisplay}` : "Met 40h"
+            ]);
+            const wsMain = XLSX.utils.aoa_to_sheet([mainHeaders, ...mainRows]);
+            XLSX.utils.book_append_sheet(wb, wsMain, "Weekly Attendance");
 
-            const csvSections = [
-                headers.join(",") + "\r\n" + rows.join("\r\n")
+            // Tab 2: Late Arrivals (Mon-Fri Grid)
+            const lateHeaders = [
+                "Employee ID",
+                "Full Name",
+                "Department",
+                "Designation",
+                "Mon Late",
+                "Tue Late",
+                "Wed Late",
+                "Thu Late",
+                "Fri Late",
+                "Late Days",
+                "Total Late Duration"
             ];
+            const lateRows = (weeklyData.lateGridEmployees || []).map(l => [
+                l.employeeId || "",
+                l.fullName || "",
+                l.department || "",
+                l.designation || "",
+                l.mon || "-",
+                l.tue || "-",
+                l.wed || "-",
+                l.thu || "-",
+                l.fri || "-",
+                l.lateDaysCount || 0,
+                l.totalLateDisplay || "-"
+            ]);
+            const wsLate = XLSX.utils.aoa_to_sheet([lateHeaders, ...lateRows]);
+            XLSX.utils.book_append_sheet(wb, wsLate, "Late Arrivals");
 
-            // 1. Late Arrivals Section
-            csvSections.push("\r\n\r\n\"--- 1. LATE ARRIVALS THIS WEEK (AFTER 10:00 AM IST) ---\"");
-            csvSections.push("\"Employee ID\",\"Full Name\",\"Department\",\"Date\",\"Clock-in Time\",\"Late By\"");
-            if (weeklyData.lateArrivals && weeklyData.lateArrivals.length > 0) {
-                weeklyData.lateArrivals.forEach(l => {
-                    csvSections.push(`"${l.employeeId}","${l.fullName}","${l.department}","${l.dateFormatted}","${l.clockInTime}","${l.lateDisplay}"`);
-                });
-            } else {
-                csvSections.push("\"All active employees arrived on time this week.\"");
-            }
+            // Tab 3: Short of 40 Hours
+            const shortHeaders = [
+                "Employee ID",
+                "Full Name",
+                "Department",
+                "Designation",
+                "Total Logged",
+                "Shortage",
+                "% Achieved",
+                "Days Present"
+            ];
+            const shortRows = (weeklyData.shortHoursEmployees || []).map(s => [
+                s.employeeId || "",
+                s.fullName || "",
+                s.department || "",
+                s.designation || "",
+                s.totalWorkDisplay || "0h",
+                `-${s.shortDisplay}`,
+                `${s.compliancePercentage}%`,
+                s.daysPresent || 0
+            ]);
+            const wsShort = XLSX.utils.aoa_to_sheet([shortHeaders, ...shortRows]);
+            XLSX.utils.book_append_sheet(wb, wsShort, "Short of 40 Hours");
 
-            // 2. Short of 40h Section
-            csvSections.push("\r\n\r\n\"--- 2. SHORT OF 40 HOURS REQUIREMENT (< 40H) ---\"");
-            csvSections.push("\"Employee ID\",\"Full Name\",\"Department\",\"Designation\",\"Total Logged\",\"Shortage\",\"% Achieved\"");
-            if (weeklyData.shortHoursEmployees && weeklyData.shortHoursEmployees.length > 0) {
-                weeklyData.shortHoursEmployees.forEach(s => {
-                    csvSections.push(`"${s.employeeId}","${s.fullName}","${s.department}","${s.designation}","${s.totalWorkDisplay}","-${s.shortDisplay}","${s.compliancePercentage}%"`);
-                });
-            } else {
-                csvSections.push("\"100% of employees fulfilled the 40-hour requirement this week.\"");
-            }
+            // Tab 4: Excess Break (>1h)
+            const breakHeaders = [
+                "Employee ID",
+                "Full Name",
+                "Department",
+                "Designation",
+                "Mon Break (>1h)",
+                "Tue Break (>1h)",
+                "Wed Break (>1h)",
+                "Thu Break (>1h)",
+                "Fri Break (>1h)",
+                "Total Weekly Break"
+            ];
+            const breakRows = (weeklyData.excessBreakEmployees || []).map(b => [
+                b.employeeId || "",
+                b.fullName || "",
+                b.department || "",
+                b.designation || "",
+                b.mon || "-",
+                b.tue || "-",
+                b.wed || "-",
+                b.thu || "-",
+                b.fri || "-",
+                b.totalBreakDisplay || "0h"
+            ]);
+            const wsBreak = XLSX.utils.aoa_to_sheet([breakHeaders, ...breakRows]);
+            XLSX.utils.book_append_sheet(wb, wsBreak, "Excess Break (>1h)");
 
-            // 3. Short Leaves Section
-            csvSections.push("\r\n\r\n\"--- 3. SHORT / PARTIAL LEAVES THIS WEEK ---\"");
-            csvSections.push("\"Employee ID\",\"Full Name\",\"Department\",\"Date\",\"Timing / Hours\",\"Reason\",\"Status\"");
-            if (weeklyData.shortLeaves && weeklyData.shortLeaves.length > 0) {
-                weeklyData.shortLeaves.forEach(sl => {
-                    csvSections.push(`"${sl.employeeId}","${sl.fullName}","${sl.department}","${sl.dateFormatted}","${sl.partialDisplay}","${(sl.reason || '').replace(/"/g, '""')}","${sl.status}"`);
-                });
-            } else {
-                csvSections.push("\"No short or partial leaves recorded this week.\"");
-            }
+            // Tab 5: Top Overtime (Top 5 Contributors)
+            const otHeaders = [
+                "Rank",
+                "Employee ID",
+                "Full Name",
+                "Department",
+                "Designation",
+                "Mon OT",
+                "Tue OT",
+                "Wed OT",
+                "Thu OT",
+                "Fri OT",
+                "Total Overtime"
+            ];
+            const otRows = (weeklyData.topOvertimeEmployees || []).map(o => [
+                o.rank,
+                o.employeeId || "",
+                o.fullName || "",
+                o.department || "",
+                o.designation || "",
+                o.mon || "-",
+                o.tue || "-",
+                o.wed || "-",
+                o.thu || "-",
+                o.fri || "-",
+                o.totalOvertimeDisplay || "0h"
+            ]);
+            const wsOt = XLSX.utils.aoa_to_sheet([otHeaders, ...otRows]);
+            XLSX.utils.book_append_sheet(wb, wsOt, "Top Overtime");
 
-            const blob = new Blob([csvSections.join("\r\n")], { type: "text/csv;charset=utf-8;" });
-            const url = URL.createObjectURL(blob);
-            const link = document.createElement("a");
-            link.setAttribute("href", url);
-            link.setAttribute("download", `Weekly_Report_${weeklyData.weekRange.mondayStr}_to_${weeklyData.weekRange.fridayStr}.csv`);
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-            URL.revokeObjectURL(url);
-            toast.success("Weekly report downloaded with late arrivals, shortage & short leaves.");
+            // Tab 6: Leaves This Week
+            const leaveHeaders = [
+                "Employee ID",
+                "Full Name",
+                "Department",
+                "Leave Type",
+                "Dates / Duration",
+                "Reason",
+                "Status"
+            ];
+            const leaveRows = (weeklyData.weeklyLeaves || []).map(lv => [
+                lv.employeeId || "",
+                lv.fullName || "",
+                lv.department || "",
+                lv.leaveType || "",
+                lv.dateDisplay || "",
+                lv.reason || "",
+                lv.status || ""
+            ]);
+            const wsLeave = XLSX.utils.aoa_to_sheet([leaveHeaders, ...leaveRows]);
+            XLSX.utils.book_append_sheet(wb, wsLeave, "Leaves This Week");
+
+            const filename = `Weekly_Attendance_Report_${weeklyData.weekRange.mondayStr}_to_${weeklyData.weekRange.fridayStr}.xlsx`;
+            XLSX.writeFile(wb, filename);
+            toast.success("Weekly multi-tab Excel workbook downloaded successfully!");
         } else if (viewMode === "monthly" && monthlyData) {
-            const weekHeaders = monthlyData.weeks.map(w => w.shortLabel).join(",");
-            const headers = [
-                `Employee ID,Name,Department,Designation,${weekHeaders},Total Work Hours,Total Breaks,Total Overtime,Late Occurrences,Monthly Shortage`
+            const wb = XLSX.utils.book_new();
+
+            const weekHeaders = (monthlyData.weeks || []).map(w => w.label);
+            const mainHeaders = [
+                "Employee ID",
+                "Name",
+                "Department",
+                "Designation",
+                ...weekHeaders,
+                "Total Monthly Hours",
+                "Total Breaks",
+                "Total Overtime",
+                "Late Occurrences",
+                "Monthly Shortage"
             ];
-            const rows = filteredEmployees.map(e => {
-                const weekCols = e.weeks.map(w => `"${w.workDisplay}"`).join(",");
+            const mainRows = filteredEmployees.map(e => {
+                const weekCols = (e.weeks || []).map(w => w.workDisplay || "0h");
                 return [
-                    `"${e.employeeId}"`,
-                    `"${e.fullName}"`,
-                    `"${e.department || ''}"`,
-                    `"${e.designation || ''}"`,
-                    weekCols,
-                    `"${e.totalWorkDisplay}"`,
-                    `"${e.totalBreakDisplay}"`,
-                    `"${e.totalOvertimeDisplay}"`,
-                    `"${e.lateCount || 0}"`,
-                    `"${e.isShortOfTarget ? `-${e.shortDisplay}` : 'Met Target'}"`
-                ].join(",");
+                    e.employeeId || "",
+                    e.fullName || "",
+                    e.department || "",
+                    e.designation || "",
+                    ...weekCols,
+                    e.totalWorkDisplay || "0h",
+                    e.totalBreakDisplay || "0h",
+                    e.totalOvertimeDisplay || "0h",
+                    e.lateCount || 0,
+                    e.isShortOfMonthlyTarget ? `-${e.shortDisplay}` : "Met Target"
+                ];
             });
+            const wsMain = XLSX.utils.aoa_to_sheet([mainHeaders, ...mainRows]);
+            XLSX.utils.book_append_sheet(wb, wsMain, "Monthly Attendance");
 
-            const csvSections = [
-                headers.join(",") + "\r\n" + rows.join("\r\n")
-            ];
+            const lateHeaders = ["Employee ID", "Full Name", "Department", "Date", "Clock-in Time", "Late By"];
+            const lateRows = (monthlyData.lateArrivals || []).map(l => [
+                l.employeeId || "",
+                l.fullName || "",
+                l.department || "",
+                l.dateFormatted || l.dateStr || "",
+                l.clockInTime || "",
+                l.lateDisplay || ""
+            ]);
+            const wsLate = XLSX.utils.aoa_to_sheet([lateHeaders, ...lateRows]);
+            XLSX.utils.book_append_sheet(wb, wsLate, "Late Arrivals");
 
-            // 1. Late Arrivals Section
-            csvSections.push("\r\n\r\n\"--- 1. LATE ARRIVALS THIS MONTH (AFTER 10:00 AM IST) ---\"");
-            csvSections.push("\"Employee ID\",\"Full Name\",\"Department\",\"Date\",\"Clock-in Time\",\"Late By\"");
-            if (monthlyData.lateArrivals && monthlyData.lateArrivals.length > 0) {
-                monthlyData.lateArrivals.forEach(l => {
-                    csvSections.push(`"${l.employeeId}","${l.fullName}","${l.department}","${l.dateFormatted}","${l.clockInTime}","${l.lateDisplay}"`);
-                });
-            } else {
-                csvSections.push("\"All active employees arrived on time this month.\"");
-            }
+            const shortHeaders = ["Employee ID", "Full Name", "Department", "Designation", "Total Logged", "Shortage", "% Achieved"];
+            const shortRows = (monthlyData.shortHoursEmployees || []).map(s => [
+                s.employeeId || "",
+                s.fullName || "",
+                s.department || "",
+                s.designation || "",
+                s.totalWorkDisplay || "0h",
+                `-${s.shortDisplay}`,
+                `${s.compliancePercentage}%`
+            ]);
+            const wsShort = XLSX.utils.aoa_to_sheet([shortHeaders, ...shortRows]);
+            XLSX.utils.book_append_sheet(wb, wsShort, "Short of Target");
 
-            // 2. Short Hours Section
-            csvSections.push("\r\n\r\n\"--- 2. EMPLOYEES SHORT OF MONTHLY STANDARD HOURS ---\"");
-            csvSections.push("\"Employee ID\",\"Full Name\",\"Department\",\"Designation\",\"Total Logged\",\"Target\",\"Shortage\",\"% Achieved\"");
-            if (monthlyData.shortHoursEmployees && monthlyData.shortHoursEmployees.length > 0) {
-                monthlyData.shortHoursEmployees.forEach(s => {
-                    csvSections.push(`"${s.employeeId}","${s.fullName}","${s.department}","${s.designation}","${s.totalWorkDisplay}","${s.targetHoursDisplay}","-${s.shortDisplay}","${s.compliancePercentage}%"`);
-                });
-            } else {
-                csvSections.push("\"100% of employees fulfilled the monthly hours standard.\"");
-            }
+            const leaveHeaders = ["Employee ID", "Full Name", "Department", "Date", "Timing / Hours", "Reason", "Status"];
+            const leaveRows = (monthlyData.shortLeaves || []).map(sl => [
+                sl.employeeId || "",
+                sl.fullName || "",
+                sl.department || "",
+                sl.dateFormatted || sl.dateStr || "",
+                sl.partialDisplay || "",
+                sl.reason || "",
+                sl.status || ""
+            ]);
+            const wsLeave = XLSX.utils.aoa_to_sheet([leaveHeaders, ...leaveRows]);
+            XLSX.utils.book_append_sheet(wb, wsLeave, "Monthly Leaves");
 
-            // 3. Short Leaves Section
-            csvSections.push("\r\n\r\n\"--- 3. SHORT / PARTIAL LEAVES THIS MONTH ---\"");
-            csvSections.push("\"Employee ID\",\"Full Name\",\"Department\",\"Date\",\"Timing / Hours\",\"Reason\",\"Status\"");
-            if (monthlyData.shortLeaves && monthlyData.shortLeaves.length > 0) {
-                monthlyData.shortLeaves.forEach(sl => {
-                    csvSections.push(`"${sl.employeeId}","${sl.fullName}","${sl.department}","${sl.dateFormatted}","${sl.partialDisplay}","${(sl.reason || '').replace(/"/g, '""')}","${sl.status}"`);
-                });
-            } else {
-                csvSections.push("\"No short or partial leaves recorded this month.\"");
-            }
-
-            const blob = new Blob([csvSections.join("\r\n")], { type: "text/csv;charset=utf-8;" });
-            const url = URL.createObjectURL(blob);
-            const link = document.createElement("a");
-            link.setAttribute("href", url);
-            link.setAttribute("download", `Monthly_Report_${monthlyData.monthName.replace(/\s+/g, '_')}.csv`);
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-            URL.revokeObjectURL(url);
-            toast.success("Monthly report downloaded with late arrivals, shortage & short leaves.");
+            const filename = `Monthly_Attendance_Report_${monthlyData.monthName.replace(/\s+/g, '_')}.xlsx`;
+            XLSX.writeFile(wb, filename);
+            toast.success("Monthly multi-tab Excel workbook downloaded successfully!");
         }
     };
 

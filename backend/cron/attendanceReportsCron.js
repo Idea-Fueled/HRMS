@@ -2,8 +2,8 @@ import cron from "node-cron";
 import {
     computeWeeklyData,
     computeMonthlyData,
-    generateWeeklyCsv,
-    generateMonthlyCsv,
+    generateWeeklyXlsx,
+    generateMonthlyXlsx,
     generateWeeklyEmailHtml,
     generateMonthlyEmailHtml,
     dispatchReportToGlobalAdmins
@@ -18,18 +18,18 @@ export const executeWeeklyAttendanceReport = async () => {
         const today = new Date(); // Saturday
         const report = await computeWeeklyData(today);
 
-        const filename = `Weekly_Attendance_Report_${report.weekRange.mondayStr}_to_${report.weekRange.fridayStr}.csv`;
-        const csvContent = generateWeeklyCsv(report);
+        const filename = `Weekly_Attendance_Report_${report.weekRange.mondayStr}_to_${report.weekRange.fridayStr}.xlsx`;
+        const xlsxBuffer = generateWeeklyXlsx(report);
         const subject = `Weekly Work & Attendance Report (${report.weekRange.formatted})`;
         const htmlBody = generateWeeklyEmailHtml(report, filename);
-        const snippet = `Weekly report for ${report.weekRange.formatted}: Total Work ${report.summary.totalWorkDisplay}, Overtime ${report.summary.totalOvertimeDisplay}, ${report.summary.lateArrivalsCount || 0} Late, ${report.summary.shortHoursCount || 0} Short of 40h, ${report.summary.shortLeavesCount || 0} Short Leaves. Excel sheet attached.`;
+        const snippet = `Weekly report for ${report.weekRange.formatted}: Total Work ${report.summary.totalWorkDisplay}, Overtime ${report.summary.totalOvertimeDisplay}, ${report.summary.lateArrivalsCount || 0} Late, ${report.summary.shortHoursCount || 0} Short of 40h, ${report.summary.excessBreakCount || 0} Excess Breaks, ${report.summary.leavesCount || 0} Leaves. Multi-tab Excel attached.`;
 
         const result = await dispatchReportToGlobalAdmins({
             subject,
             htmlBody,
             snippet,
             reportType: "weekly",
-            csvContent,
+            xlsxBuffer,
             filename
         });
 
@@ -56,18 +56,18 @@ export const executeMonthlyAttendanceReport = async () => {
 
         const report = await computeMonthlyData(prevYear, prevMonth);
 
-        const filename = `Monthly_Attendance_Report_${report.monthName.replace(/\s+/g, '_')}.csv`;
-        const csvContent = generateMonthlyCsv(report);
+        const filename = `Monthly_Attendance_Report_${report.monthName.replace(/\s+/g, '_')}.xlsx`;
+        const xlsxBuffer = generateMonthlyXlsx(report);
         const subject = `Monthly Work & Attendance Summary (${report.monthName})`;
         const htmlBody = generateMonthlyEmailHtml(report, filename);
-        const snippet = `Monthly summary for ${report.monthName}: Total Work ${report.summary.totalWorkDisplay}, Overtime ${report.summary.totalOvertimeDisplay}, ${report.summary.lateArrivalsCount || 0} Late, ${report.summary.shortHoursCount || 0} Short of Target, ${report.summary.shortLeavesCount || 0} Short Leaves. Excel sheet attached.`;
+        const snippet = `Monthly summary for ${report.monthName}: Total Work ${report.summary.totalWorkDisplay}, Overtime ${report.summary.totalOvertimeDisplay}, ${report.summary.lateArrivalsCount || 0} Late, ${report.summary.shortHoursCount || 0} Short of Target, ${report.summary.shortLeavesCount || 0} Short Leaves. Multi-tab Excel attached.`;
 
         const result = await dispatchReportToGlobalAdmins({
             subject,
             htmlBody,
             snippet,
             reportType: "monthly",
-            csvContent,
+            xlsxBuffer,
             filename
         });
 
