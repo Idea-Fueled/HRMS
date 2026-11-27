@@ -171,7 +171,7 @@ const AnalogClock = () => {
     );
 };
 
-const calculatePunctualityStatus = (clockInTime, dept = "", userObj = null) => {
+const calculatePunctualityStatus = (clockInTime, dept = "", userObj = null, shiftObj = null) => {
     if (!clockInTime) return { status: "off", label: "", tag: "", isLate: false };
     const dateObj = new Date(clockInTime);
     
@@ -180,8 +180,6 @@ const calculatePunctualityStatus = (clockInTime, dept = "", userObj = null) => {
     const hours = Number(istParts.find(p => p.type === "hour")?.value || 0);
     const minutes = Number(istParts.find(p => p.type === "minute")?.value || 0);
     const totalMinutes = hours * 60 + minutes;
-
-    const tenAM = 10 * 60; // 600
 
     const formattedTime = dateObj.toLocaleTimeString("en-US", {
         timeZone: "Asia/Kolkata",
@@ -212,7 +210,40 @@ const calculatePunctualityStatus = (clockInTime, dept = "", userObj = null) => {
         };
     }
 
-    if (totalMinutes <= tenAM) {
+    // Determine shift late cutoff
+    const effectiveShift = shiftObj || currentTargetUser?.shift;
+    let lateCutoff = 10 * 60; // default 10:00 AM (600 mins)
+    let shiftStartRef = 510;
+    if (effectiveShift?.startTime && typeof effectiveShift.startTime === "string") {
+        const match = effectiveShift.startTime.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+        if (match) {
+            let sh = parseInt(match[1], 10);
+            const sm = parseInt(match[2], 10);
+            if (match[3]?.toUpperCase() === "PM" && sh < 12) sh += 12;
+            if (match[3]?.toUpperCase() === "AM" && sh === 12) sh = 0;
+            const sMins = sh * 60 + sm;
+            if (sMins < 420 || sMins > 720) {
+                shiftStartRef = sMins;
+                lateCutoff = (sMins + 90) % 1440;
+            }
+        }
+    }
+
+    let isLate = false;
+    let lateMinsTotal = 0;
+    if (lateCutoff > shiftStartRef) {
+        if (totalMinutes > lateCutoff) {
+            isLate = true;
+            lateMinsTotal = totalMinutes - lateCutoff;
+        }
+    } else {
+        if (totalMinutes > lateCutoff && totalMinutes < shiftStartRef) {
+            isLate = true;
+            lateMinsTotal = totalMinutes >= lateCutoff ? (totalMinutes - lateCutoff) : (totalMinutes + 1440 - lateCutoff);
+        }
+    }
+
+    if (!isLate) {
         return {
             status: "on_time",
             label: "On Time",
@@ -221,7 +252,6 @@ const calculatePunctualityStatus = (clockInTime, dept = "", userObj = null) => {
             isLate: false
         };
     } else {
-        const lateMinsTotal = totalMinutes - tenAM;
         const lateHrs = Math.floor(lateMinsTotal / 60);
         const lateMins = lateMinsTotal % 60;
 
@@ -240,7 +270,8 @@ const calculatePunctualityStatus = (clockInTime, dept = "", userObj = null) => {
             tag: `Late by ${lateStr}`,
             lateDurationStr: lateStr,
             timeStr: formattedTime,
-            isLate: true
+            isLate: true,
+            lateMinutes: lateMinsTotal
         };
     }
 };
@@ -820,7 +851,7 @@ const LiveClockCard = ({ onOpenPartialLeave, todayAttendance, onOpenClockInModal
 
     const hasWebClockedInToday = hasAlreadyClockedInToday;
 
-    const punctuality = calculatePunctualityStatus(todayAttendance?.firstClockIn, user?.department, user);
+    const punctuality = calculatePunctualityStatus(todayAttendance?.firstClockIn, user?.department, user, todayAttendance?.assignedShift || user?.shift);
 
     const getTimeGreeting = () => {
         const hour = new Date().getHours();

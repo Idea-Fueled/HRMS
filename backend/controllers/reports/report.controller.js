@@ -4,6 +4,7 @@ import Leave from "../../models/leaves/leave.model.js";
 import Email from "../../models/emails/email.model.js";
 import { dispatchExternalEmail } from "../../services/email.service.js";
 import * as XLSX from "xlsx";
+import { preloadEmployeeShiftMap, parseTimeToMinutes } from "../../utils/shiftHelper.js";
 
 /**
  * Format minutes into "Xh Ym" or "0h"
@@ -157,17 +158,18 @@ export const computeWeeklyData = async (weekBaseDate = new Date(), departmentFil
     // In-memory strict guard to guarantee no management personnel slip through
     employees = employees.filter(e => !isManagementUser(e));
 
-    // Query attendance records for this Mon-Fri window
-    const attendanceRecords = await Attendance.find({
-        date: { $gte: monday, $lte: friday }
-    }).lean();
-
-    // Query all approved or manager_approved leaves (including partial) for this Mon-Fri window
-    const weeklyLeavesDocs = await Leave.find({
-        status: { $in: ["approved", "manager_approved"] },
-        startDate: { $lte: friday },
-        endDate: { $gte: monday }
-    }).populate("employeeId", "employeeId fullName firstName lastName department designation role email").lean();
+    // Query attendance records and employee shifts for this Mon-Fri window
+    const [attendanceRecords, weeklyLeavesDocs, { userShiftMap, defaultShift }] = await Promise.all([
+        Attendance.find({
+            date: { $gte: monday, $lte: friday }
+        }).lean(),
+        Leave.find({
+            status: { $in: ["approved", "manager_approved"] },
+            startDate: { $lte: friday },
+            endDate: { $gte: monday }
+        }).populate("employeeId", "employeeId fullName firstName lastName department designation role email").lean(),
+        preloadEmployeeShiftMap()
+    ]);
 
     const weeklyLeaves = weeklyLeavesDocs
         .filter(l => l.employeeId && !isManagementUser(l.employeeId))
@@ -296,11 +298,35 @@ export const computeWeeklyData = async (weekBaseDate = new Date(), departmentFil
                 const istHour = Number(istParts.find(p => p.type === "hour")?.value || 0);
                 const istMin = Number(istParts.find(p => p.type === "minute")?.value || 0);
                 const totalClockInMins = istHour * 60 + istMin;
-                const tenAM = 10 * 60; // 600 mins
 
-                if (totalClockInMins > tenAM) {
+                const assignedShift = userShiftMap.get(emp._id.toString()) || defaultShift;
+                const shiftStartMins = parseTimeToMinutes(assignedShift?.startTime);
+
+                // For General / Day shift (07:00 AM - 12:00 PM) or unassigned: late cutoff is 10:00 AM (600 mins)
+                // For other shifts (e.g. Night shift 07:00 PM, Evening shift 05:00 PM, Early morning 03:00 AM):
+                // late cutoff is shift start + 90 mins (or e.g. 08:30 PM for Night shift)
+                let lateCutoff = 10 * 60; // 600 mins default
+                let shiftStartRef = 510;
+                if (shiftStartMins !== null && (shiftStartMins < 420 || shiftStartMins > 720)) {
+                    shiftStartRef = shiftStartMins;
+                    lateCutoff = (shiftStartMins + 90) % 1440;
+                }
+
+                let isEmpLate = false;
+                if (lateCutoff > shiftStartRef) {
+                    if (totalClockInMins > lateCutoff) {
+                        isEmpLate = true;
+                        lateDiff = totalClockInMins - lateCutoff;
+                    }
+                } else {
+                    if (totalClockInMins > lateCutoff && totalClockInMins < shiftStartRef) {
+                        isEmpLate = true;
+                        lateDiff = totalClockInMins >= lateCutoff ? (totalClockInMins - lateCutoff) : (totalClockInMins + 1440 - lateCutoff);
+                    }
+                }
+
+                if (isEmpLate) {
                     isLate = true;
-                    lateDiff = totalClockInMins - tenAM;
                     const lateH = Math.floor(lateDiff / 60);
                     const lateM = lateDiff % 60;
                     lateDisplay = lateH > 0 ? `${lateH}h ${lateM}m` : `${lateM}m`;
@@ -616,9 +642,12 @@ export const computeMonthlyData = async (year, month, departmentFilter = "") => 
         })
         .sort((a, b) => new Date(a.dateStr) - new Date(b.dateStr));
 
-    const attendanceRecords = await Attendance.find({
-        date: { $gte: firstDay, $lte: lastDay }
-    }).lean();
+    const [attendanceRecords, { userShiftMap, defaultShift }] = await Promise.all([
+        Attendance.find({
+            date: { $gte: firstDay, $lte: lastDay }
+        }).lean(),
+        preloadEmployeeShiftMap()
+    ]);
 
     // Map: employeeId -> list of records
     const attendanceMap = new Map();
@@ -667,10 +696,32 @@ export const computeMonthlyData = async (year, month, departmentFilter = "") => 
                 const istHour = Number(istParts.find(p => p.type === "hour")?.value || 0);
                 const istMin = Number(istParts.find(p => p.type === "minute")?.value || 0);
                 const totalClockInMins = istHour * 60 + istMin;
-                const tenAM = 10 * 60; // 600 mins
 
-                if (totalClockInMins > tenAM) {
-                    const lateDiff = totalClockInMins - tenAM;
+                const assignedShift = userShiftMap.get(emp._id.toString()) || defaultShift;
+                const shiftStartMins = parseTimeToMinutes(assignedShift?.startTime);
+
+                let lateCutoff = 10 * 60; // 600 mins default
+                let shiftStartRef = 510;
+                if (shiftStartMins !== null && (shiftStartMins < 420 || shiftStartMins > 720)) {
+                    shiftStartRef = shiftStartMins;
+                    lateCutoff = (shiftStartMins + 90) % 1440;
+                }
+
+                let isEmpLate = false;
+                let lateDiff = 0;
+                if (lateCutoff > shiftStartRef) {
+                    if (totalClockInMins > lateCutoff) {
+                        isEmpLate = true;
+                        lateDiff = totalClockInMins - lateCutoff;
+                    }
+                } else {
+                    if (totalClockInMins > lateCutoff && totalClockInMins < shiftStartRef) {
+                        isEmpLate = true;
+                        lateDiff = totalClockInMins >= lateCutoff ? (totalClockInMins - lateCutoff) : (totalClockInMins + 1440 - lateCutoff);
+                    }
+                }
+
+                if (isEmpLate) {
                     const lateH = Math.floor(lateDiff / 60);
                     const lateM = lateDiff % 60;
                     const lateDisplay = lateH > 0 ? `${lateH}h ${lateM}m` : `${lateM}m`;
