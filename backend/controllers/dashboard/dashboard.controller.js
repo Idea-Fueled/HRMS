@@ -22,6 +22,9 @@ export const getDashboardData = async (req, res) => {
         }
 
         // Today's Date & Attendance (aligned with shift engine matching attendance controller)
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+
         const currentTime = new Date();
         const userShift = await getEmployeeShift(employeeId);
         const { shiftDateUtc, istDayStart, istDayEnd } = getShiftDateForPunch(currentTime, userShift);
