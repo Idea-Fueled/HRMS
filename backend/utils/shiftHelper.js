@@ -147,3 +147,192 @@ export const preloadEmployeeShiftMap = async () => {
         return { userShiftMap: new Map(), allShifts: [], defaultShift: null };
     }
 };
+
+/**
+ * Chronological state-machine calculation of work and break minutes from a list of logs.
+ * Prevents negative durations or 0-minute bugs when there is an orphan leading clock_out
+ * or consecutive clock_in entries.
+ */
+export const calculateChronologicalMinutes = (logs = []) => {
+    const sorted = [...logs]
+        .filter(l => l && l.timestamp && !isNaN(new Date(l.timestamp).getTime()))
+        .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+
+    let workMinutes = 0;
+    let breakMinutes = 0;
+    let currentIn = null;
+    let lastOut = null;
+
+    for (const l of sorted) {
+        const ts = new Date(l.timestamp).getTime();
+        if (l.action === "clock_in") {
+            if (currentIn === null) {
+                if (lastOut !== null) {
+                    const brk = (ts - lastOut) / 60000;
+                    if (brk > 0 && brk < 300) {
+                        breakMinutes += brk;
+                    }
+                }
+                currentIn = ts;
+            }
+            // If already clocked in, keep the earlier clock_in timestamp
+        } else if (l.action === "clock_out") {
+            if (currentIn !== null) {
+                const dur = (ts - currentIn) / 60000;
+                if (dur > 0 && dur < 1200) {
+                    workMinutes += dur;
+                }
+                lastOut = ts;
+                currentIn = null;
+            }
+            // Orphan clock_out without a preceding clock_in is safely ignored
+        }
+    }
+
+    return {
+        workMinutes: Math.round(workMinutes),
+        breakMinutes: Math.round(breakMinutes)
+    };
+};
+
+/**
+ * Smart biometric punch pairing that handles missed single-door scans (odd punch counts
+ * or mid-day parity inversions where breaks and work sessions get swapped).
+ *
+ * @param {Date[]} punches - Chronologically sorted, debounced biometric punch Date objects
+ * @param {boolean} isCompletedDay - True if the shift day is in the past or last punch was > 90m ago
+ * @returns {{ logs: Array, workMinutes: number, breakMinutes: number }}
+ */
+export const calculateSmartBiometricSessions = (punches = [], isCompletedDay = false) => {
+    if (!Array.isArray(punches) || punches.length === 0) {
+        return { logs: [], workMinutes: 0, breakMinutes: 0 };
+    }
+
+    const sorted = [...punches]
+        .map(p => (p instanceof Date ? p : new Date(p)))
+        .filter(d => !isNaN(d.getTime()))
+        .sort((a, b) => a.getTime() - b.getTime());
+
+    const n = sorted.length;
+    if (n === 1) {
+        return {
+            logs: [{ action: "clock_in", timestamp: sorted[0], source: "biometric" }],
+            workMinutes: 0,
+            breakMinutes: 0
+        };
+    }
+
+    const intervals = [];
+    for (let k = 0; k < n - 1; k++) {
+        intervals.push((sorted[k + 1].getTime() - sorted[k].getTime()) / 60000);
+    }
+
+    // Naive alternating classification: even k = WORK (true), odd k = BREAK (false)
+    const naiveIsWork = intervals.map((_, k) => k % 2 === 0);
+    let naiveWork = 0;
+    let naiveBreak = 0;
+    for (let k = 0; k < intervals.length; k++) {
+        if (naiveIsWork[k]) naiveWork += intervals[k];
+        else naiveBreak += intervals[k];
+    }
+
+    let chosenIsWork = naiveIsWork;
+
+    // Helper: evaluate a boolean array (true=WORK, false=BREAK)
+    const evalMask = (mask) => {
+        let w = 0;
+        let b = 0;
+        let maxSingleBreak = 0;
+        for (let k = 0; k < intervals.length; k++) {
+            if (mask[k]) w += intervals[k];
+            else {
+                b += intervals[k];
+                if (intervals[k] > maxSingleBreak) maxSingleBreak = intervals[k];
+            }
+        }
+        return { w, b, maxSingleBreak };
+    };
+
+    // Case A: Odd number of punches on a completed shift day (missed 1 door scan)
+    // A single missed scan flips parity from some index m onwards, so both first and last intervals are WORK.
+    if (n % 2 === 1 && n >= 3 && isCompletedDay) {
+        let bestMask = null;
+        let bestBreak = Infinity;
+
+        for (let m = 1; m <= intervals.length - 1; m++) {
+            const mask = intervals.map((_, k) => (k < m ? k % 2 === 0 : k % 2 === 1));
+            const { b } = evalMask(mask);
+            if (b < bestBreak) {
+                bestBreak = b;
+                bestMask = mask;
+            }
+        }
+
+        if (bestMask) {
+            chosenIsWork = bestMask;
+        }
+    }
+    // Case B: Even number of punches, but abnormal breaks (> 120 mins) caused by 2 missed/extra scans
+    else if (n % 2 === 0 && n >= 6 && naiveBreak > 120) {
+        let bestMask = naiveIsWork;
+        let bestWork = naiveWork;
+
+        // Try flipping parity from index m1 to m2 (inclusive of m1, exclusive of m2)
+        for (let m1 = 1; m1 < intervals.length; m1++) {
+            for (let m2 = m1 + 1; m2 <= intervals.length; m2++) {
+                const mask = intervals.map((_, k) => {
+                    const base = k % 2 === 0;
+                    return (k >= m1 && k < m2) ? !base : base;
+                });
+                const { w, b } = evalMask(mask);
+                // Only accept if it significantly recovers lost work (>= 60m) and keeps breaks realistic
+                if (w >= bestWork + 60 && b <= 120) {
+                    bestWork = w;
+                    bestMask = mask;
+                }
+            }
+        }
+        chosenIsWork = bestMask;
+    }
+
+    // Build clean paired clock_in / clock_out logs from chosenIsWork.
+    // Consecutive WORK intervals merge seamlessly into one continuous session (removing the duplicate/missed middle punch).
+    const logs = [];
+    let workMinutes = 0;
+    let breakMinutes = 0;
+
+    let sessionStart = null;
+    for (let k = 0; k < intervals.length; k++) {
+        if (chosenIsWork[k]) {
+            if (sessionStart === null) {
+                sessionStart = sorted[k];
+            }
+            workMinutes += intervals[k];
+            // If next interval is NOT work (or this is the last interval), close the session here
+            if (k === intervals.length - 1 || !chosenIsWork[k + 1]) {
+                logs.push({ action: "clock_in", timestamp: sessionStart, source: "biometric" });
+                logs.push({ action: "clock_out", timestamp: sorted[k + 1], source: "biometric" });
+                sessionStart = null;
+            }
+        } else {
+            if (intervals[k] > 0 && intervals[k] < 180) {
+                breakMinutes += intervals[k];
+            }
+        }
+    }
+
+    // If ongoing day with odd punches (not yet completed), preserve the final open clock_in
+    if (n % 2 === 1 && !isCompletedDay) {
+        const lastTs = sorted[n - 1];
+        const alreadyIncluded = logs.some(l => l.timestamp.getTime() === lastTs.getTime());
+        if (!alreadyIncluded) {
+            logs.push({ action: "clock_in", timestamp: lastTs, source: "biometric" });
+        }
+    }
+
+    return {
+        logs,
+        workMinutes: Math.round(workMinutes),
+        breakMinutes: Math.round(breakMinutes)
+    };
+};

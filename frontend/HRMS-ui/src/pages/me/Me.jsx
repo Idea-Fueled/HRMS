@@ -3980,6 +3980,30 @@ const LogAuditModal = ({ isOpen, onClose, row, todayAttendance, historyList = []
                         </div>
                     )}
 
+                    {/* Standalone Work Plan / Message if present without webPairs */}
+                    {workPlanText && webPairs.length === 0 && (() => {
+                        const cleanText = workPlanText.replace(/<!--[\s\S]*?-->/g, "").trim();
+                        if (!cleanText) return null;
+                        const hasHtml = /<[a-z][\s\S]*>/i.test(cleanText);
+                        return (
+                            <div className="p-3.5 rounded-xl bg-blue-50/40 border border-blue-200/70 shadow-2xs">
+                                <span className="font-bold text-[#2D79C7] block text-[10px] uppercase tracking-wide mb-1.5">
+                                    Work Plan / Message
+                                </span>
+                                {hasHtml ? (
+                                    <div
+                                        className="text-slate-700 text-xs leading-relaxed [&_ol]:list-decimal [&_ol]:ml-5 [&_ol]:my-1 [&_ul]:list-disc [&_ul]:ml-5 [&_ul]:my-1 [&_li]:my-0.5 [&_p]:my-0.5 [&_b]:font-semibold [&_strong]:font-semibold"
+                                        dangerouslySetInnerHTML={{ __html: cleanText }}
+                                    />
+                                ) : (
+                                    <p className="text-slate-700 text-xs leading-relaxed whitespace-pre-wrap">
+                                        {cleanText}
+                                    </p>
+                                )}
+                            </div>
+                        );
+                    })()}
+
                     {/* Fallback if no logs recorded */}
                     {biometricPairs.length === 0 && webPairs.length === 0 && (
                         <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-center text-xs text-slate-500 font-medium">
@@ -4167,24 +4191,33 @@ const AttendanceLogsAndRequestsHub = ({ todayAttendance }) => {
 
             const hasFuturePunches = (Array.isArray(record.logs) ? record.logs : []).some(l => l.timestamp && new Date(l.timestamp).getTime() > nowLimit);
 
-            // If break is abnormally large (> 120 mins / 2 hrs) or if work is missing or contaminated with future punches, recompute strictly from same-day logs
-            if ((hasFuturePunches || brk > 120 || !work) && validLogs.length > 0) {
-                const ins = validLogs.filter(l => l.action === "clock_in");
-                const outs = validLogs.filter(l => l.action === "clock_out");
+            // If break is abnormally large (> 180 mins) or if work is missing or contaminated with future punches, recompute chronologically
+            if ((hasFuturePunches || brk > 180 || !work) && validLogs.length > 0) {
+                const sortedValid = [...validLogs].sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
                 let sumWork = 0;
-                for (let i = 0; i < Math.min(ins.length, outs.length); i++) {
-                    const diff = (new Date(outs[i].timestamp) - new Date(ins[i].timestamp)) / 60000;
-                    if (diff > 0) sumWork += diff;
-                }
-                if (sumWork > 0) work = Math.floor(sumWork);
-
                 let sumBreak = 0;
-                for (let i = 0; i < outs.length; i++) {
-                    if (ins[i + 1]) {
-                        const bDiff = (new Date(ins[i + 1].timestamp) - new Date(outs[i].timestamp)) / 60000;
-                        if (bDiff > 0 && bDiff < 120) sumBreak += bDiff;
+                let curIn = null;
+                let lastOut = null;
+                for (const l of sortedValid) {
+                    const ts = new Date(l.timestamp).getTime();
+                    if (l.action === "clock_in") {
+                        if (curIn === null) {
+                            if (lastOut !== null) {
+                                const bDiff = (ts - lastOut) / 60000;
+                                if (bDiff > 0 && bDiff < 180) sumBreak += bDiff;
+                            }
+                            curIn = ts;
+                        }
+                    } else if (l.action === "clock_out") {
+                        if (curIn !== null) {
+                            const diff = (ts - curIn) / 60000;
+                            if (diff > 0 && diff < 1200) sumWork += diff;
+                            lastOut = ts;
+                            curIn = null;
+                        }
                     }
                 }
+                if (sumWork > 0) work = Math.floor(sumWork);
                 brk = Math.floor(sumBreak);
             }
 

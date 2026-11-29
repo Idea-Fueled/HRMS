@@ -12,7 +12,9 @@ import {
     getEmployeeShift,
     preloadEmployeeShiftMap,
     parseTimeToMinutes,
-    getShiftCycleStartMinutes
+    getShiftCycleStartMinutes,
+    calculateChronologicalMinutes,
+    calculateSmartBiometricSessions
 } from "../../utils/shiftHelper.js";
 
 export {
@@ -20,7 +22,9 @@ export {
     getEmployeeShift,
     preloadEmployeeShiftMap,
     parseTimeToMinutes,
-    getShiftCycleStartMinutes
+    getShiftCycleStartMinutes,
+    calculateChronologicalMinutes,
+    calculateSmartBiometricSessions
 };
 
 /**
@@ -116,8 +120,8 @@ export const clockIn = async (req, res) => {
                 attendance.wfhMessage = wfhMessage;
             }
 
-            if (dailyWorkPlan && dailyWorkPlan.trim()) {
-                attendance.dailyWorkPlan = dailyWorkPlan.trim();
+            if (cleanWorkPlan) {
+                attendance.dailyWorkPlan = cleanWorkPlan;
             }
 
             await attendance.save();
@@ -556,39 +560,11 @@ export const clockOut = async (req, res) => {
         attendance.lastClockOut = currentTime;
         attendance.isWebClockedIn = false;
 
-        const clockIns = attendance.logs.filter(
-            (log) => log.action === "clock_in"
-        );
+        const { workMinutes, breakMinutes } = calculateChronologicalMinutes(attendance.logs);
+        const clockIns = attendance.logs.filter((log) => log.action === "clock_in");
 
-        const clockOuts = attendance.logs.filter(
-            (log) => log.action === "clock_out"
-        );
-
-        let totalMinutes = 0;
-
-        for (
-            let i = 0;
-            i < Math.min(clockIns.length, clockOuts.length);
-            i++
-        ) {
-            const diff =
-                (new Date(clockOuts[i].timestamp) -
-                    new Date(clockIns[i].timestamp)) /
-                (1000 * 60);
-
-            totalMinutes += diff;
-        }
-
-        let totalBreak = 0;
-        for (let i = 0; i < clockOuts.length; i++) {
-            if (clockIns[i + 1]) {
-                const bDiff = (new Date(clockIns[i + 1].timestamp) - new Date(clockOuts[i].timestamp)) / (1000 * 60);
-                if (bDiff > 0 && bDiff < 300) totalBreak += bDiff;
-            }
-        }
-
-        attendance.totalWorkMinutes = Math.floor(totalMinutes);
-        attendance.totalBreakMinutes = Math.floor(totalBreak);
+        attendance.totalWorkMinutes = Math.floor(workMinutes);
+        attendance.totalBreakMinutes = Math.floor(breakMinutes);
         attendance.totalSessions = clockIns.length;
 
         await attendance.save();
@@ -1817,15 +1793,14 @@ export const syncBiometricPunches = async (req, res) => {
 
             if (mergedBioPunches.length === 0) continue;
 
-            // Generate biometric logs with alternating clock_in and clock_out
-            const biometricLogs = [];
-            for (let i = 0; i < mergedBioPunches.length; i++) {
-                biometricLogs.push({
-                    action: i % 2 === 0 ? "clock_in" : "clock_out",
-                    timestamp: mergedBioPunches[i],
-                    source: "biometric"
-                });
-            }
+            // Determine if this shift day is completed (past calendar day OR last punch > 90 mins ago)
+            const todayIstStr = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+            const lastPunchTime = mergedBioPunches[mergedBioPunches.length - 1].getTime();
+            const isCompletedDay = (istDateStr < todayIstStr) || ((Date.now() - lastPunchTime) > 90 * 60 * 1000);
+
+            // Generate smart biometric logs handling missed single-door scans & parity inversions
+            const smartBio = calculateSmartBiometricSessions(mergedBioPunches, isCompletedDay);
+            const biometricLogs = smartBio.logs;
 
             // Safely preserve genuine web/wfh logs so employees who web clock-in before reaching office retain all their web punches
             const existingWebLogs = (existing?.logs || []).filter(l => {
@@ -1866,24 +1841,16 @@ export const syncBiometricPunches = async (req, res) => {
                 : (clockOuts.length > 0 ? new Date(clockOuts[clockOuts.length - 1].timestamp) : null);
 
             // Calculate work and break minutes across combined web and biometric sessions
-            let totalWorkMinutes = 0;
-            let totalBreakMinutes = 0;
+            const bioWork = smartBio.workMinutes;
+            const totalBreakMinutes = smartBio.breakMinutes;
+
+            const webMetrics = calculateChronologicalMinutes(existingWebLogs);
+            let webWork = webMetrics.workMinutes;
 
             const bioIns = biometricLogs.filter(l => l.action === "clock_in");
-            const bioOuts = biometricLogs.filter(l => l.action === "clock_out");
-            let bioWork = 0;
-            for (let i = 0; i < Math.min(bioIns.length, bioOuts.length); i++) {
-                const diff = (new Date(bioOuts[i].timestamp) - new Date(bioIns[i].timestamp)) / (1000 * 60);
-                if (diff > 0) bioWork += diff;
-            }
-
             const webIns = existingWebLogs.filter(l => l.action === "clock_in");
             const webOuts = existingWebLogs.filter(l => l.action === "clock_out");
-            let webWork = 0;
-            for (let i = 0; i < Math.min(webIns.length, webOuts.length); i++) {
-                const diff = (new Date(webOuts[i].timestamp) - new Date(webIns[i].timestamp)) / (1000 * 60);
-                if (diff > 0) webWork += diff;
-            }
+
             if (webIns.length > webOuts.length && bioIns.length > 0) {
                 const firstBioTime = new Date(bioIns[0].timestamp).getTime();
                 const lastWebInTime = new Date(webIns[webIns.length - 1].timestamp).getTime();
@@ -1891,19 +1858,11 @@ export const syncBiometricPunches = async (req, res) => {
                 if (elapsedBeforeOffice > 0 && elapsedBeforeOffice <= 360) {
                     webWork += Math.round(elapsedBeforeOffice);
                 }
-            } else if (webIns.length > webOuts.length && existing?.totalWorkMinutes) {
+            } else if (webIns.length > webOuts.length && existing?.totalWorkMinutes && bioWork === 0) {
                 webWork = Math.max(webWork, existing.totalWorkMinutes);
             }
 
-            totalWorkMinutes = Math.round(bioWork + webWork);
-
-            for (let i = 0; i < bioOuts.length; i++) {
-                if (bioIns[i + 1]) {
-                    const breakDiff = (new Date(bioIns[i + 1].timestamp) - new Date(bioOuts[i].timestamp)) / (1000 * 60);
-                    if (breakDiff > 0 && breakDiff < 180) totalBreakMinutes += breakDiff;
-                }
-            }
-            totalBreakMinutes = Math.round(totalBreakMinutes);
+            const totalWorkMinutes = Math.round(bioWork + webWork);
 
             // Determine workMode:
             // If both biometric logs and web logs exist -> "Hybrid"
