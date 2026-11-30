@@ -14,7 +14,8 @@ import {
     parseTimeToMinutes,
     getShiftCycleStartMinutes,
     calculateChronologicalMinutes,
-    calculateSmartBiometricSessions
+    calculateSmartBiometricSessions,
+    normalizeAndHealAttendanceRecord
 } from "../../utils/shiftHelper.js";
 
 export {
@@ -24,7 +25,8 @@ export {
     parseTimeToMinutes,
     getShiftCycleStartMinutes,
     calculateChronologicalMinutes,
-    calculateSmartBiometricSessions
+    calculateSmartBiometricSessions,
+    normalizeAndHealAttendanceRecord
 };
 
 /**
@@ -690,6 +692,24 @@ export const getTodayAttendance = async (req, res) => {
             }
         }
 
+        if (attendance) {
+            const plainAtt = attendance.toObject ? attendance.toObject() : { ...attendance };
+            const { record: healedAtt, wasHealed } = normalizeAndHealAttendanceRecord(plainAtt, userShift);
+            if (wasHealed) {
+                attendance = healedAtt;
+                Attendance.updateOne({ _id: healedAtt._id }, {
+                    $set: {
+                        logs: healedAtt.logs,
+                        firstClockIn: healedAtt.firstClockIn,
+                        lastClockOut: healedAtt.lastClockOut,
+                        totalWorkMinutes: healedAtt.totalWorkMinutes,
+                        totalBreakMinutes: healedAtt.totalBreakMinutes,
+                        totalSessions: healedAtt.totalSessions
+                    }
+                }).catch(() => {});
+            }
+        }
+
         return res.status(200).json({
             success: true,
             attendance: attendance || null,
@@ -806,6 +826,24 @@ export const getTodayLogs = async (req, res) => {
                         totalWorkMinutes: attendance.totalWorkMinutes,
                         totalBreakMinutes: attendance.totalBreakMinutes,
                         totalSessions: attendance.totalSessions
+                    }
+                }).catch(() => {});
+            }
+        }
+
+        if (attendance) {
+            const plainAtt = attendance.toObject ? attendance.toObject() : { ...attendance };
+            const { record: healedAtt, wasHealed } = normalizeAndHealAttendanceRecord(plainAtt, userShift);
+            if (wasHealed) {
+                attendance = healedAtt;
+                Attendance.updateOne({ _id: healedAtt._id }, {
+                    $set: {
+                        logs: healedAtt.logs,
+                        firstClockIn: healedAtt.firstClockIn,
+                        lastClockOut: healedAtt.lastClockOut,
+                        totalWorkMinutes: healedAtt.totalWorkMinutes,
+                        totalBreakMinutes: healedAtt.totalBreakMinutes,
+                        totalSessions: healedAtt.totalSessions
                     }
                 }).catch(() => {});
             }
@@ -1167,15 +1205,25 @@ export const getEmployeeAttendanceHistory = async (req, res) => {
             ];
         }
 
+        let assignedShift = await Shift.findOne({ assignedEmployees: userObjId })
+            .select("name code startTime endTime breakMinutes workingDays")
+            .lean();
+        if (!assignedShift) {
+            assignedShift = await Shift.findOne({ code: "GEN-01" })
+                .select("name code startTime endTime breakMinutes workingDays")
+                .lean() || await Shift.findOne().select("name code startTime endTime breakMinutes workingDays").lean();
+        }
+
         const attendances = await Attendance.find(dateFilter)
             .sort({ date: -1 });
 
-        // Clean up any phantom future punches that might have been saved due to biometric machine clock skew
+        // Clean up any phantom future punches & auto-heal orphan web clock_out or flipped biometric punches
         const nowLimit = Date.now() + 30 * 60 * 1000;
         const cleanedAttendances = [];
 
         for (const att of attendances) {
-            const attObj = att.toObject ? att.toObject() : { ...att };
+            let attObj = att.toObject ? att.toObject() : { ...att };
+            let dirty = false;
             if (Array.isArray(attObj.logs) && attObj.logs.length > 0) {
                 const validLogs = attObj.logs.filter(l => l.timestamp && new Date(l.timestamp).getTime() <= nowLimit);
                 if (validLogs.length !== attObj.logs.length) {
@@ -1191,30 +1239,32 @@ export const getEmployeeAttendanceHistory = async (req, res) => {
                         attObj.totalBreakMinutes = 0;
                         attObj.totalSessions = 1;
                     }
-                    Attendance.updateOne({ _id: att._id }, {
-                        $set: {
-                            logs: attObj.logs,
-                            workMode: attObj.workMode,
-                            isWebClockedIn: attObj.isWebClockedIn,
-                            firstClockIn: attObj.firstClockIn,
-                            lastClockOut: attObj.lastClockOut,
-                            totalWorkMinutes: attObj.totalWorkMinutes,
-                            totalBreakMinutes: attObj.totalBreakMinutes,
-                            totalSessions: attObj.totalSessions
-                        }
-                    }).catch(() => {});
+                    dirty = true;
                 }
             }
-            cleanedAttendances.push(attObj);
-        }
 
-        let assignedShift = await Shift.findOne({ assignedEmployees: userObjId })
-            .select("name code startTime endTime breakMinutes workingDays")
-            .lean();
-        if (!assignedShift) {
-            assignedShift = await Shift.findOne({ code: "GEN-01" })
-                .select("name code startTime endTime breakMinutes workingDays")
-                .lean() || await Shift.findOne().select("name code startTime endTime breakMinutes workingDays").lean();
+            const { record: healedObj, wasHealed } = normalizeAndHealAttendanceRecord(attObj, assignedShift);
+            if (wasHealed) {
+                attObj = healedObj;
+                dirty = true;
+            }
+
+            if (dirty) {
+                Attendance.updateOne({ _id: att._id }, {
+                    $set: {
+                        logs: attObj.logs,
+                        workMode: attObj.workMode,
+                        isWebClockedIn: attObj.isWebClockedIn,
+                        firstClockIn: attObj.firstClockIn,
+                        lastClockOut: attObj.lastClockOut,
+                        totalWorkMinutes: attObj.totalWorkMinutes,
+                        totalBreakMinutes: attObj.totalBreakMinutes,
+                        totalSessions: attObj.totalSessions
+                    }
+                }).catch(() => {});
+            }
+
+            cleanedAttendances.push(attObj);
         }
 
         return res.status(200).json({

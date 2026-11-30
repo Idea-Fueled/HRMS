@@ -336,3 +336,128 @@ export const calculateSmartBiometricSessions = (punches = [], isCompletedDay = f
         breakMinutes: Math.round(breakMinutes)
     };
 };
+
+/**
+ * Self-healing attendance record normalizer for all read/API/report endpoints.
+ * Guarantees accurate logs, effective work, and break minutes even if an external/legacy
+ * biometric sync overwrote a record with an orphan web clock_out or un-repaired odd/flipped biometric punches.
+ *
+ * @param {Object} attObj - Plain attendance object (from .lean() or .toObject())
+ * @param {Object|null} assignedShift - Employee's assigned shift object
+ * @returns {{ record: Object, wasHealed: boolean }}
+ */
+export const normalizeAndHealAttendanceRecord = (attObj, assignedShift = null) => {
+    if (!attObj || !Array.isArray(attObj.logs) || attObj.logs.length === 0) {
+        return { record: attObj, wasHealed: false };
+    }
+
+    const recDateStr = attObj.date
+        ? new Date(attObj.date).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })
+        : null;
+    if (!recDateStr) return { record: attObj, wasHealed: false };
+
+    const todayIstStr = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+
+    let bioLogs = [];
+    let webLogs = [];
+
+    for (const l of attObj.logs) {
+        if (!l || !l.timestamp) continue;
+        const d = new Date(l.timestamp);
+        if (isNaN(d.getTime())) continue;
+        const src = (l.source || "").toLowerCase();
+        if (src === "biometric") {
+            bioLogs.push({ action: l.action, timestamp: d, source: "biometric" });
+        } else {
+            webLogs.push({ action: l.action, timestamp: d, source: l.source || "web" });
+        }
+    }
+
+    bioLogs.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+    webLogs.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+
+    let wasHealed = false;
+
+    // 1. Reconstruct missing initial web clock_in from createdAt if employee submitted a Daily Work Plan
+    // and either has no web clock_in OR their very first web log is an orphan clock_out (e.g. Ishant 04:14 AM wiped)
+    const hasWebClockIn = webLogs.some(l => l.action === "clock_in");
+    const firstWebIsOrphanOut = webLogs.length > 0 && webLogs[0].action === "clock_out";
+    if ((!hasWebClockIn || firstWebIsOrphanOut) && attObj.dailyWorkPlan && attObj.createdAt) {
+        const createdDate = new Date(attObj.createdAt);
+        if (!isNaN(createdDate.getTime())) {
+            const { shiftDateStr: createdShiftDate } = getShiftDateForPunch(createdDate, assignedShift);
+            const firstWebTs = webLogs.length > 0 ? webLogs[0].timestamp.getTime() : Infinity;
+            if (createdShiftDate === recDateStr && createdDate.getTime() < firstWebTs) {
+                webLogs.unshift({
+                    action: "clock_in",
+                    timestamp: createdDate,
+                    source: "web"
+                });
+                wasHealed = true;
+            }
+        }
+    }
+
+    // 2. Smart biometric parity healing if odd punches on a completed day OR abnormally high break (> 120m)
+    let bioWork = null;
+    let bioBreak = null;
+    if (bioLogs.length >= 3) {
+        const lastBioTs = bioLogs[bioLogs.length - 1].timestamp.getTime();
+        const isCompletedDay = (recDateStr < todayIstStr) || ((Date.now() - lastBioTs) > 90 * 60 * 1000);
+        const needsSmartBio = (bioLogs.length % 2 === 1 && isCompletedDay) || ((attObj.totalBreakMinutes || 0) > 120);
+
+        if (needsSmartBio) {
+            const debouncedBio = [];
+            for (const l of bioLogs) {
+                if (debouncedBio.length === 0 || Math.abs((l.timestamp.getTime() - debouncedBio[debouncedBio.length - 1].getTime()) / 1000) >= 45) {
+                    debouncedBio.push(l.timestamp);
+                }
+            }
+            const smart = calculateSmartBiometricSessions(debouncedBio, isCompletedDay);
+            if (
+                smart.logs.length !== bioLogs.length ||
+                Math.abs(smart.workMinutes - (attObj.totalWorkMinutes || 0)) >= 5 ||
+                Math.abs(smart.breakMinutes - (attObj.totalBreakMinutes || 0)) >= 5
+            ) {
+                bioLogs = smart.logs;
+                bioWork = smart.workMinutes;
+                bioBreak = smart.breakMinutes;
+                wasHealed = true;
+            }
+        }
+    }
+
+    if (!wasHealed) {
+        return { record: attObj, wasHealed: false };
+    }
+
+    // Recompute combined metrics cleanly
+    const bioMetrics = (bioWork !== null)
+        ? { workMinutes: bioWork, breakMinutes: bioBreak }
+        : calculateChronologicalMinutes(bioLogs);
+    const webMetrics = calculateChronologicalMinutes(webLogs);
+
+    const allLogs = [...bioLogs, ...webLogs].sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+    const clockIns = allLogs.filter(l => l.action === "clock_in");
+    const clockOuts = allLogs.filter(l => l.action === "clock_out");
+
+    const totalWorkMinutes = Math.max(0, Math.round(bioMetrics.workMinutes + webMetrics.workMinutes));
+    const totalBreakMinutes = Math.max(0, Math.round(bioLogs.length > 0 ? bioMetrics.breakMinutes : webMetrics.breakMinutes));
+    const firstClockIn = allLogs.length > 0 ? allLogs[0].timestamp : attObj.firstClockIn;
+    const lastLog = allLogs.length > 0 ? allLogs[allLogs.length - 1] : null;
+    const lastClockOut = (lastLog && lastLog.action === "clock_out")
+        ? lastLog.timestamp
+        : (clockOuts.length > 0 ? clockOuts[clockOuts.length - 1].timestamp : attObj.lastClockOut);
+
+    const healed = {
+        ...attObj,
+        logs: allLogs,
+        firstClockIn,
+        lastClockOut,
+        totalWorkMinutes,
+        totalBreakMinutes,
+        totalSessions: clockIns.length
+    };
+
+    return { record: healed, wasHealed: true };
+};

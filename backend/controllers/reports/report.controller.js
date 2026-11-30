@@ -4,7 +4,7 @@ import Leave from "../../models/leaves/leave.model.js";
 import Email from "../../models/emails/email.model.js";
 import { dispatchExternalEmail } from "../../services/email.service.js";
 import * as XLSX from "xlsx";
-import { preloadEmployeeShiftMap, parseTimeToMinutes } from "../../utils/shiftHelper.js";
+import { preloadEmployeeShiftMap, parseTimeToMinutes, normalizeAndHealAttendanceRecord } from "../../utils/shiftHelper.js";
 
 /**
  * Format minutes into "Xh Ym" or "0h"
@@ -159,7 +159,7 @@ export const computeWeeklyData = async (weekBaseDate = new Date(), departmentFil
     employees = employees.filter(e => !isManagementUser(e));
 
     // Query attendance records and employee shifts for this Mon-Fri window
-    const [attendanceRecords, weeklyLeavesDocs, { userShiftMap, defaultShift }] = await Promise.all([
+    const [rawAttendanceRecords, weeklyLeavesDocs, { userShiftMap, defaultShift }] = await Promise.all([
         Attendance.find({
             date: { $gte: monday, $lte: friday }
         }).lean(),
@@ -170,6 +170,11 @@ export const computeWeeklyData = async (weekBaseDate = new Date(), departmentFil
         }).populate("employeeId", "employeeId fullName firstName lastName department designation role email").lean(),
         preloadEmployeeShiftMap()
     ]);
+
+    const attendanceRecords = rawAttendanceRecords.map(rec => {
+        const shift = userShiftMap.get(rec.employeeId?.toString()) || defaultShift;
+        return normalizeAndHealAttendanceRecord(rec, shift).record;
+    });
 
     const weeklyLeaves = weeklyLeavesDocs
         .filter(l => l.employeeId && !isManagementUser(l.employeeId))
@@ -642,12 +647,17 @@ export const computeMonthlyData = async (year, month, departmentFilter = "") => 
         })
         .sort((a, b) => new Date(a.dateStr) - new Date(b.dateStr));
 
-    const [attendanceRecords, { userShiftMap, defaultShift }] = await Promise.all([
+    const [rawAttendanceRecords, { userShiftMap, defaultShift }] = await Promise.all([
         Attendance.find({
             date: { $gte: firstDay, $lte: lastDay }
         }).lean(),
         preloadEmployeeShiftMap()
     ]);
+
+    const attendanceRecords = rawAttendanceRecords.map(rec => {
+        const shift = userShiftMap.get(rec.employeeId?.toString()) || defaultShift;
+        return normalizeAndHealAttendanceRecord(rec, shift).record;
+    });
 
     // Map: employeeId -> list of records
     const attendanceMap = new Map();
