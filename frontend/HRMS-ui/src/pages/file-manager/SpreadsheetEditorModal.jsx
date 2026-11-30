@@ -362,6 +362,28 @@ const SpreadsheetEditorModal = ({ file, isOpen, onClose, onSaveSuccess }) => {
         return () => window.removeEventListener("keydown", onKeyDown);
     });
 
+    // Active column quick stats for bottom status bar (must stay above early return to satisfy Rules of Hooks)
+    const activeSheetData = activeSheet?.data || [];
+    const colStats = useMemo(() => {
+        const nums = [];
+        for (let r = 0; r < activeSheetData.length; r++) {
+            const raw = activeSheetData[r]?.[activeCell.c];
+            if (raw === undefined || raw === "") continue;
+            const ev = evaluateFormula(raw, activeSheetData);
+            const cleaned = String(ev).replace(/[₹$,%\s]/g, "");
+            if (cleaned !== "" && Number.isFinite(Number(cleaned))) {
+                nums.push(Number(cleaned));
+            }
+        }
+        if (nums.length === 0) return null;
+        const sum = nums.reduce((a, b) => a + b, 0);
+        return {
+            count: nums.length,
+            sum: Number(sum.toFixed(2)),
+            avg: Number((sum / nums.length).toFixed(2))
+        };
+    }, [activeSheetData, activeCell.c]);
+
     if (!isOpen || !file || !activeSheet) return null;
 
     const data = activeSheet.data;
@@ -675,27 +697,6 @@ const SpreadsheetEditorModal = ({ file, isOpen, onClose, onSaveSuccess }) => {
             setEditingCell(null);
         }
     };
-
-    // Active column quick stats for bottom status bar
-    const colStats = useMemo(() => {
-        const nums = [];
-        for (let r = 0; r < data.length; r++) {
-            const raw = data[r]?.[activeCell.c];
-            if (raw === undefined || raw === "") continue;
-            const ev = evaluateFormula(raw, data);
-            const cleaned = String(ev).replace(/[₹$,%\s]/g, "");
-            if (cleaned !== "" && Number.isFinite(Number(cleaned))) {
-                nums.push(Number(cleaned));
-            }
-        }
-        if (nums.length === 0) return null;
-        const sum = nums.reduce((a, b) => a + b, 0);
-        return {
-            count: nums.length,
-            sum: Number(sum.toFixed(2)),
-            avg: Number((sum / nums.length).toFixed(2))
-        };
-    }, [data, activeCell.c]);
 
     const searchLower = searchQuery.trim().toLowerCase();
 
