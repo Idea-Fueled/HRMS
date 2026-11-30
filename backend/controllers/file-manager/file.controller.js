@@ -669,13 +669,36 @@ export const updateDocumentContent = async (req, res) => {
         }
 
         file.documentContent = content;
+        file.markModified("documentContent");
 
-        // If Excel, re-render xlsx buffer and re-upload to Cloudinary
+        // If Excel, re-render multi-sheet xlsx buffer and re-upload to Cloudinary
         if (file.extension === "xlsx") {
             const wb = XLSX.utils.book_new();
-            const sheetData = Array.isArray(content) ? content : [[""]];
-            const ws = XLSX.utils.aoa_to_sheet(sheetData);
-            XLSX.utils.book_append_sheet(wb, ws, "Sheet1");
+            if (content && typeof content === "object" && !Array.isArray(content) && Array.isArray(content.sheets) && content.sheets.length > 0) {
+                const usedNames = new Set();
+                content.sheets.forEach((sh, idx) => {
+                    const aoa = Array.isArray(sh.data) && sh.data.length > 0 ? sh.data : [[""]];
+                    const ws = XLSX.utils.aoa_to_sheet(aoa);
+                    if (sh.colWidths && typeof sh.colWidths === "object") {
+                        const maxCols = Math.max(...aoa.map(r => (Array.isArray(r) ? r.length : 0)), 1);
+                        ws["!cols"] = Array.from({ length: maxCols }, (_, c) => ({
+                            wpx: Number(sh.colWidths[c]) || 120
+                        }));
+                    }
+                    let baseName = String(sh.name || `Sheet${idx + 1}`).replace(/[\\/?*[\]:]/g, "").trim().slice(0, 31) || `Sheet${idx + 1}`;
+                    let finalName = baseName;
+                    let suffix = 1;
+                    while (usedNames.has(finalName.toLowerCase())) {
+                        finalName = `${baseName.slice(0, 28)}_${suffix++}`;
+                    }
+                    usedNames.add(finalName.toLowerCase());
+                    XLSX.utils.book_append_sheet(wb, ws, finalName);
+                });
+            } else {
+                const sheetData = Array.isArray(content) ? content : [[""]];
+                const ws = XLSX.utils.aoa_to_sheet(sheetData);
+                XLSX.utils.book_append_sheet(wb, ws, "Sheet1");
+            }
             const fileBuffer = XLSX.write(wb, { type: "buffer", bookType: "xlsx" });
 
             const uploadRes = await uploadToCloudinary(fileBuffer, "hrms_file_manager/documents", "raw");
