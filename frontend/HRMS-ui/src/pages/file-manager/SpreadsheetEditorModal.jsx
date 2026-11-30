@@ -6,7 +6,8 @@ import {
     Bold, Italic, Underline, AlignLeft, AlignCenter, AlignRight,
     Undo2, Redo2, Columns, Rows, ArrowUpAZ, ArrowDownZA,
     Search, Palette, PaintBucket, Copy, Snowflake, Eraser,
-    IndianRupee, Percent, Hash, Check, MoreHorizontal
+    IndianRupee, Percent, Hash, Check, MoreHorizontal,
+    Filter, ChevronDown
 } from "lucide-react";
 import { toast } from "sonner";
 import { updateDocumentContent } from "../../services/file.service";
@@ -210,6 +211,13 @@ const SpreadsheetEditorModal = ({ file, isOpen, onClose, onSaveSuccess }) => {
     const [renameDraft, setRenameDraft] = useState("");
     const [sheetMenuId, setSheetMenuId] = useState(null);
 
+    // Excel Auto-Filter state
+    const [filterEnabled, setFilterEnabled] = useState(false);
+    const [columnFilters, setColumnFilters] = useState({}); // { [colIdx]: string[] }
+    const [openFilterCol, setOpenFilterCol] = useState(null);
+    const [filterSearch, setFilterSearch] = useState("");
+    const [filterDraft, setFilterDraft] = useState(new Set());
+
     // Column resize state
     const resizingRef = useRef(null);
     const cellInputRefs = useRef({});
@@ -244,6 +252,9 @@ const SpreadsheetEditorModal = ({ file, isOpen, onClose, onSaveSuccess }) => {
         setHasUnsavedChanges(false);
         setSearchQuery("");
         setShowSearch(false);
+        setFilterEnabled(false);
+        setColumnFilters({});
+        setOpenFilterCol(null);
     }, [isOpen, file]);
 
     // Lock body scroll when full-screen editor is open
@@ -256,7 +267,7 @@ const SpreadsheetEditorModal = ({ file, isOpen, onClose, onSaveSuccess }) => {
         };
     }, [isOpen]);
 
-    // Close color/sheet popovers on outside click
+    // Close color/sheet/filter popovers on outside click
     useEffect(() => {
         const handleOutside = (e) => {
             if (toolbarRef.current && !toolbarRef.current.contains(e.target)) {
@@ -265,6 +276,9 @@ const SpreadsheetEditorModal = ({ file, isOpen, onClose, onSaveSuccess }) => {
             }
             if (!e.target.closest("[data-sheet-menu]")) {
                 setSheetMenuId(null);
+            }
+            if (!e.target.closest("[data-filter-popover]")) {
+                setOpenFilterCol(null);
             }
         };
         document.addEventListener("mousedown", handleOutside);
@@ -362,11 +376,42 @@ const SpreadsheetEditorModal = ({ file, isOpen, onClose, onSaveSuccess }) => {
         return () => window.removeEventListener("keydown", onKeyDown);
     });
 
-    // Active column quick stats for bottom status bar (must stay above early return to satisfy Rules of Hooks)
+    // Visible row indices respecting active Excel column filters (must stay above early return)
     const activeSheetData = activeSheet?.data || [];
+    const activeFilterEntries = Object.entries(columnFilters);
+
+    const visibleRowIndices = useMemo(() => {
+        if (!filterEnabled || activeFilterEntries.length === 0) {
+            return activeSheetData.map((_, idx) => idx);
+        }
+        const indices = [];
+        for (let r = 0; r < activeSheetData.length; r++) {
+            if (r === 0) {
+                indices.push(0); // Always show header row when filter is on
+                continue;
+            }
+            let matchesAll = true;
+            for (const [colIdxStr, allowedArr] of activeFilterEntries) {
+                const cIdx = Number(colIdxStr);
+                const raw = activeSheetData[r]?.[cIdx] ?? "";
+                const ev = typeof raw === "string" && raw.startsWith("=")
+                    ? String(evaluateFormula(raw, activeSheetData) ?? "")
+                    : String(raw);
+                const norm = ev.trim() === "" ? "(Blank)" : ev.trim();
+                if (!allowedArr.includes(norm)) {
+                    matchesAll = false;
+                    break;
+                }
+            }
+            if (matchesAll) indices.push(r);
+        }
+        return indices;
+    }, [activeSheetData, filterEnabled, activeFilterEntries]);
+
+    // Active column quick stats for bottom status bar (must stay above early return to satisfy Rules of Hooks)
     const colStats = useMemo(() => {
         const nums = [];
-        for (let r = 0; r < activeSheetData.length; r++) {
+        for (const r of visibleRowIndices) {
             const raw = activeSheetData[r]?.[activeCell.c];
             if (raw === undefined || raw === "") continue;
             const ev = evaluateFormula(raw, activeSheetData);
@@ -382,7 +427,7 @@ const SpreadsheetEditorModal = ({ file, isOpen, onClose, onSaveSuccess }) => {
             sum: Number(sum.toFixed(2)),
             avg: Number((sum / nums.length).toFixed(2))
         };
-    }, [activeSheetData, activeCell.c]);
+    }, [activeSheetData, visibleRowIndices, activeCell.c]);
 
     if (!isOpen || !file || !activeSheet) return null;
 
@@ -700,6 +745,62 @@ const SpreadsheetEditorModal = ({ file, isOpen, onClose, onSaveSuccess }) => {
 
     const searchLower = searchQuery.trim().toLowerCase();
 
+    const getColumnUniqueValues = (cIdx) => {
+        const vals = new Set();
+        for (let r = 1; r < data.length; r++) {
+            const raw = data[r]?.[cIdx] ?? "";
+            const ev = typeof raw === "string" && raw.startsWith("=")
+                ? String(evaluateFormula(raw, data) ?? "")
+                : String(raw);
+            const norm = ev.trim() === "" ? "(Blank)" : ev.trim();
+            vals.add(norm);
+        }
+        return Array.from(vals).sort((a, b) => {
+            if (a === "(Blank)") return 1;
+            if (b === "(Blank)") return -1;
+            return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+        });
+    };
+
+    const openColumnFilter = (cIdx) => {
+        if (openFilterCol === cIdx) {
+            setOpenFilterCol(null);
+            return;
+        }
+        const uniqueVals = getColumnUniqueValues(cIdx);
+        const existing = columnFilters[cIdx];
+        setFilterDraft(new Set(existing ? existing : uniqueVals));
+        setFilterSearch("");
+        setOpenFilterCol(cIdx);
+    };
+
+    const applyColumnFilter = (cIdx) => {
+        const uniqueVals = getColumnUniqueValues(cIdx);
+        if (filterDraft.size === uniqueVals.length) {
+            // All selected -> clear filter for this column
+            setColumnFilters((prev) => {
+                const next = { ...prev };
+                delete next[cIdx];
+                return next;
+            });
+        } else {
+            setColumnFilters((prev) => ({
+                ...prev,
+                [cIdx]: Array.from(filterDraft)
+            }));
+        }
+        setOpenFilterCol(null);
+    };
+
+    const clearColumnFilter = (cIdx) => {
+        setColumnFilters((prev) => {
+            const next = { ...prev };
+            delete next[cIdx];
+            return next;
+        });
+        setOpenFilterCol(null);
+    };
+
     const modalContent = (
         <div className="fixed inset-0 z-[100] w-screen h-screen bg-[#F8FAFC] flex flex-col select-none font-sans">
             {/* 1. TOP EXCEL HEADER BAR */}
@@ -998,6 +1099,35 @@ const SpreadsheetEditorModal = ({ file, isOpen, onClose, onSaveSuccess }) => {
                         <Snowflake className="w-3 h-3" />
                         <span className="hidden md:inline">Freeze Row 1</span>
                     </button>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            if (filterEnabled) {
+                                setFilterEnabled(false);
+                                setColumnFilters({});
+                                setOpenFilterCol(null);
+                            } else {
+                                setFilterEnabled(true);
+                                toast.success("Column filters enabled on Row 1");
+                            }
+                        }}
+                        title="Toggle Excel Column Auto-Filter on Row 1"
+                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold cursor-pointer transition-colors ${filterEnabled ? "bg-emerald-100 text-emerald-800 border border-emerald-300" : "hover:bg-slate-100 text-slate-600"}`}
+                    >
+                        <Filter className="w-3 h-3" />
+                        <span className="hidden md:inline">Filter</span>
+                    </button>
+                    {filterEnabled && Object.keys(columnFilters).length > 0 && (
+                        <button
+                            type="button"
+                            onClick={() => { setColumnFilters({}); setOpenFilterCol(null); }}
+                            title="Clear all active column filters"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold bg-amber-100 text-amber-800 hover:bg-amber-200 cursor-pointer transition-colors"
+                        >
+                            <X className="w-3 h-3" />
+                            <span>Clear ({Object.keys(columnFilters).length})</span>
+                        </button>
+                    )}
                 </div>
 
                 {/* Row / Column Controls */}
@@ -1095,13 +1225,14 @@ const SpreadsheetEditorModal = ({ file, isOpen, onClose, onSaveSuccess }) => {
                     </thead>
 
                     <tbody>
-                        {data.map((row, rIdx) => {
+                        {visibleRowIndices.map((rIdx) => {
+                            const row = data[rIdx] || [];
                             const isRowActive = activeCell.r === rIdx;
-                            const isFrozenRow = rIdx === 0 && activeSheet.freezeHeader;
+                            const isFrozenRow = rIdx === 0 && (activeSheet.freezeHeader || filterEnabled);
                             return (
                                 <tr
                                     key={rIdx}
-                                    className={isFrozenRow ? "sticky top-[28px] z-20 shadow-2xs" : ""}
+                                    className={isFrozenRow ? `sticky top-[28px] shadow-2xs ${rIdx === 0 && openFilterCol !== null ? "z-30" : "z-20"}` : ""}
                                 >
                                     {/* Row Header */}
                                     <td
@@ -1129,6 +1260,9 @@ const SpreadsheetEditorModal = ({ file, isOpen, onClose, onSaveSuccess }) => {
                                         const displayText = isEditing ? rawVal : formatDisplayValue(evaluated, style.format);
                                         const isSearchMatch = searchLower && String(evaluated).toLowerCase().includes(searchLower);
                                         const colW = activeSheet.colWidths?.[cIdx] || DEFAULT_COL_WIDTH;
+                                        const hasColFilter = Boolean(columnFilters[cIdx]);
+                                        const showFilterTrigger = rIdx === 0 && filterEnabled;
+                                        const isPopoverOpen = rIdx === 0 && openFilterCol === cIdx;
 
                                         return (
                                             <td
@@ -1176,8 +1310,152 @@ const SpreadsheetEditorModal = ({ file, isOpen, onClose, onSaveSuccess }) => {
                                                         textAlign: style.align || "left",
                                                         fontSize: `${style.fontSize || 13}px`
                                                     }}
-                                                    className="w-full h-full px-2 bg-transparent focus:outline-none truncate"
+                                                    className={`w-full h-full bg-transparent focus:outline-none truncate ${showFilterTrigger ? "pl-2 pr-6" : "px-2"}`}
                                                 />
+
+                                                {showFilterTrigger && (
+                                                    <div data-filter-popover className="absolute right-1 top-1/2 -translate-y-1/2 z-20">
+                                                        <button
+                                                            type="button"
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                openColumnFilter(cIdx);
+                                                            }}
+                                                            title={`Filter Column ${getColLetter(cIdx)}`}
+                                                            className={`w-5 h-5 rounded flex items-center justify-center transition-colors cursor-pointer ${
+                                                                hasColFilter
+                                                                    ? "bg-emerald-600 text-white shadow-2xs"
+                                                                    : "bg-slate-200/80 hover:bg-slate-300 text-slate-600"
+                                                            }`}
+                                                        >
+                                                            {hasColFilter ? <Filter className="w-2.5 h-2.5" /> : <ChevronDown className="w-3 h-3" />}
+                                                        </button>
+
+                                                        {isPopoverOpen && (() => {
+                                                            const allUnique = getColumnUniqueValues(cIdx);
+                                                            const fSearch = filterSearch.trim().toLowerCase();
+                                                            const shownVals = fSearch
+                                                                ? allUnique.filter((v) => v.toLowerCase().includes(fSearch))
+                                                                : allUnique;
+                                                            const allChecked = allUnique.length > 0 && allUnique.every((v) => filterDraft.has(v));
+
+                                                            return (
+                                                                <div
+                                                                    onClick={(e) => e.stopPropagation()}
+                                                                    className="absolute right-0 top-full mt-1.5 w-60 bg-white border border-slate-200 rounded-xl shadow-2xl p-2.5 z-50 text-left"
+                                                                >
+                                                                    {/* Quick Sort */}
+                                                                    <div className="flex items-center gap-1 pb-2 mb-2 border-b border-slate-100">
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => {
+                                                                                setActiveCell({ r: 0, c: cIdx });
+                                                                                sortByActiveColumn("asc");
+                                                                                setOpenFilterCol(null);
+                                                                            }}
+                                                                            className="flex-1 flex items-center justify-center gap-1 py-1 rounded-md bg-slate-50 hover:bg-emerald-50 text-[11px] font-bold text-slate-700 hover:text-emerald-700 cursor-pointer"
+                                                                        >
+                                                                            <ArrowUpAZ className="w-3.5 h-3.5" /> A → Z
+                                                                        </button>
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => {
+                                                                                setActiveCell({ r: 0, c: cIdx });
+                                                                                sortByActiveColumn("desc");
+                                                                                setOpenFilterCol(null);
+                                                                            }}
+                                                                            className="flex-1 flex items-center justify-center gap-1 py-1 rounded-md bg-slate-50 hover:bg-emerald-50 text-[11px] font-bold text-slate-700 hover:text-emerald-700 cursor-pointer"
+                                                                        >
+                                                                            <ArrowDownZA className="w-3.5 h-3.5" /> Z → A
+                                                                        </button>
+                                                                    </div>
+
+                                                                    {/* Search Values */}
+                                                                    <div className="relative mb-2">
+                                                                        <Search className="w-3 h-3 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2" />
+                                                                        <input
+                                                                            type="text"
+                                                                            autoFocus
+                                                                            value={filterSearch}
+                                                                            onChange={(e) => setFilterSearch(e.target.value)}
+                                                                            placeholder="Search values..."
+                                                                            className="w-full pl-6 pr-2 py-1 text-xs border border-slate-200 rounded-md focus:outline-none focus:border-emerald-500"
+                                                                        />
+                                                                    </div>
+
+                                                                    {/* Select All */}
+                                                                    <label className="flex items-center gap-2 px-1.5 py-1 rounded hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer border-b border-slate-100 mb-1">
+                                                                        <input
+                                                                            type="checkbox"
+                                                                            checked={allChecked}
+                                                                            onChange={() => {
+                                                                                if (allChecked) {
+                                                                                    setFilterDraft(new Set());
+                                                                                } else {
+                                                                                    setFilterDraft(new Set(allUnique));
+                                                                                }
+                                                                            }}
+                                                                            className="rounded text-emerald-600 focus:ring-emerald-500"
+                                                                        />
+                                                                        <span>(Select All)</span>
+                                                                    </label>
+
+                                                                    {/* Value Checkboxes */}
+                                                                    <div className="max-h-44 overflow-y-auto space-y-0.5 pr-1">
+                                                                        {shownVals.length === 0 ? (
+                                                                            <p className="text-[11px] text-slate-400 text-center py-2">No matches</p>
+                                                                        ) : (
+                                                                            shownVals.map((val) => {
+                                                                                const checked = filterDraft.has(val);
+                                                                                return (
+                                                                                    <label
+                                                                                        key={val}
+                                                                                        className="flex items-center gap-2 px-1.5 py-1 rounded hover:bg-slate-50 text-xs text-slate-700 cursor-pointer"
+                                                                                    >
+                                                                                        <input
+                                                                                            type="checkbox"
+                                                                                            checked={checked}
+                                                                                            onChange={() => {
+                                                                                                setFilterDraft((prev) => {
+                                                                                                    const next = new Set(prev);
+                                                                                                    if (next.has(val)) next.delete(val);
+                                                                                                    else next.add(val);
+                                                                                                    return next;
+                                                                                                });
+                                                                                            }}
+                                                                                            className="rounded text-emerald-600 focus:ring-emerald-500"
+                                                                                        />
+                                                                                        <span className={`truncate ${val === "(Blank)" ? "italic text-slate-400" : ""}`}>
+                                                                                            {val}
+                                                                                        </span>
+                                                                                    </label>
+                                                                                );
+                                                                            })
+                                                                        )}
+                                                                    </div>
+
+                                                                    {/* Actions */}
+                                                                    <div className="flex items-center justify-between gap-2 pt-2 mt-2 border-t border-slate-100">
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => clearColumnFilter(cIdx)}
+                                                                            className="px-2.5 py-1 rounded-md text-[11px] font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                                                                        >
+                                                                            Clear
+                                                                        </button>
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => applyColumnFilter(cIdx)}
+                                                                            className="px-3 py-1 rounded-md text-[11px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                                                                        >
+                                                                            Apply
+                                                                        </button>
+                                                                    </div>
+                                                                </div>
+                                                            );
+                                                        })()}
+                                                    </div>
+                                                )}
                                             </td>
                                         );
                                     })}
