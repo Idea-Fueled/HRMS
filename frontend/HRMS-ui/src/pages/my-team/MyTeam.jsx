@@ -1908,24 +1908,6 @@ export const TeamMemberAttendanceHistory = ({ member, onBack, hideBack = false, 
                         </div>
                     </div>
                 </div>
-
-                {/* Quick stats badges */}
-                <div className="flex items-center gap-2.5 overflow-x-auto">
-                    <div className="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-100 text-center">
-                        <span className="text-[9.5px] font-bold text-emerald-600 uppercase block">Present</span>
-                        <span className="text-xs font-black text-emerald-800 font-mono">{statsSummary.presentDays} Days</span>
-                    </div>
-                    <div className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-100 text-center">
-                        <span className="text-[9.5px] font-bold text-amber-600 uppercase block">Late</span>
-                        <span className="text-xs font-black text-amber-800 font-mono">{statsSummary.lateDays} Days</span>
-                    </div>
-                    {statsSummary.wfhDays > 0 && (
-                        <div className="px-3 py-1.5 rounded-xl bg-blue-50 border border-blue-100 text-center">
-                            <span className="text-[9.5px] font-bold text-blue-600 uppercase block">WFH</span>
-                            <span className="text-xs font-black text-[#2D79C7] font-mono">{statsSummary.wfhDays} Days</span>
-                        </div>
-                    )}
-                </div>
             </div>
 
             {/* Attendance History Card (Exact same UI as Me tab) */}
