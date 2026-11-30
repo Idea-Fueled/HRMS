@@ -1812,12 +1812,17 @@ export const syncBiometricPunches = async (req, res) => {
                 return logShiftDate === istDateStr;
             });
 
-            // Resilient Safeguard: If employee submitted a Daily Work Plan or clocked in on this shift day,
-            // but initial web clock-in was previously wiped by an older sync, auto-reconstruct the initial web clock-in from createdAt
+            // Resilient Safeguard: If employee submitted a Daily Work Plan on this shift day,
+            // and either has no web clock_in OR their very first web log is an orphan clock_out (e.g. evening web session exists but morning 4 AM clock_in was previously wiped),
+            // auto-reconstruct the initial web clock-in from createdAt!
+            existingWebLogs.sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
             const hasWebClockIn = existingWebLogs.some(l => l.action === "clock_in");
-            if (!hasWebClockIn && existing?.dailyWorkPlan && existing?.createdAt) {
+            const firstWebIsOrphanOut = existingWebLogs.length > 0 && existingWebLogs[0].action === "clock_out";
+            if ((!hasWebClockIn || firstWebIsOrphanOut) && existing?.dailyWorkPlan && existing?.createdAt) {
                 const { shiftDateStr: createdShiftDate } = getShiftDateForPunch(existing.createdAt, assignedShift);
-                if (createdShiftDate === istDateStr) {
+                const createdTs = new Date(existing.createdAt).getTime();
+                const firstWebTs = existingWebLogs.length > 0 ? new Date(existingWebLogs[0].timestamp).getTime() : Infinity;
+                if (createdShiftDate === istDateStr && createdTs < firstWebTs) {
                     existingWebLogs.unshift({
                         action: "clock_in",
                         timestamp: new Date(existing.createdAt),
