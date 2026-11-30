@@ -1963,6 +1963,7 @@ export const getBiometricStatus = async (req, res) => {
         return res.status(200).json({
             success: true,
             status: "ready",
+            version: "2026-11-30-smart-v2",
             lastSyncTime: lastRecord ? lastRecord.updatedAt : null,
             lastSyncedEmployee: lastRecord?.employeeId ? (lastRecord.employeeId.fullName || lastRecord.employeeId.firstName) : null
         });

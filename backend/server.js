@@ -93,7 +93,8 @@ initAttendanceReportsScheduler();
 
 app.get("/", (req, res) => {
     res.status(200).json({
-        message: "Server is working"
+        message: "Server is working",
+        version: "2026-11-30-smart-v2"
     });
 });
 
