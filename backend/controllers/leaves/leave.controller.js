@@ -4,6 +4,8 @@ import Email from "../../models/emails/email.model.js";
 import CompOffRequest from "../../models/leaves/compOffRequest.model.js";
 import { emitToUser } from "../../socket/socket.js";
 import { dispatchExternalEmail } from "../../services/email.service.js";
+import { sendLeaveDecisionNotification } from "../team/team.controller.js";
+import { getEmployeeShift, parseTimeToMinutes } from "../../utils/shiftHelper.js";
 
 /**
  * Calculates accrued leave quota for a financial year (1st April to 31st March)
@@ -112,6 +114,61 @@ export const applyLeave = async (req, res) => {
                     success: false,
                     message: "Unauthorized: Only Admins can apply leaves on behalf of other employees."
                 });
+            }
+        }
+
+        // Past-date & Advance Notice Policy (Strictly enforced for non-Global-Admins; Global Admins can override/apply past dates)
+        if (!isGlobalOrAdmin) {
+            const todayIstStr = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+            const startDateStr = String(startDate).split("T")[0];
+            const [ty, tm, td] = todayIstStr.split("-").map(Number);
+            const [sy, sm, sd] = startDateStr.split("-").map(Number);
+            const todayUtcMid = Date.UTC(ty, tm - 1, td);
+            const startUtcMid = Date.UTC(sy, sm - 1, sd);
+            const diffDays = Math.round((startUtcMid - todayUtcMid) / (24 * 3600 * 1000));
+
+            if (diffDays < 0) {
+                return res.status(400).json({
+                    success: false,
+                    message: "You cannot apply for leave on a past date. Only Global Admins can apply leaves for past dates."
+                });
+            }
+
+            if (leaveType === "earned_leave" && diffDays < 7) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Earned Leave must be applied at least 7 days in advance."
+                });
+            }
+
+            if (leaveType === "casual_leave" && diffDays < 1) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Casual Leave must be applied at least 1 day in advance."
+                });
+            }
+
+            if (leaveType === "partial_leave" && diffDays === 0) {
+                const userShift = await getEmployeeShift(employeeId);
+                const isFlexShift = Boolean(
+                    userShift && (
+                        (userShift.code && userShift.code.toUpperCase().includes("FLEX")) ||
+                        (userShift.name && userShift.name.toLowerCase().includes("flex")) ||
+                        userShift.startTime === "Anytime"
+                    )
+                );
+                if (!isFlexShift) {
+                    const shiftStartMins = parseTimeToMinutes(userShift?.startTime);
+                    const effectiveStartMins = shiftStartMins !== null ? shiftStartMins : 510; // Default 08:30 AM
+                    const shiftStartUtcMs = Date.UTC(ty, tm - 1, td, 0, 0, 0) - (5.5 * 3600 * 1000) + (effectiveStartMins * 60 * 1000);
+                    const cutoffMs = shiftStartUtcMs - (60 * 60 * 1000); // 1 hour before shift starts
+                    if (Date.now() > cutoffMs) {
+                        return res.status(400).json({
+                            success: false,
+                            message: `Partial Leave for today must be applied at least 1 hour before your shift starts (${userShift?.startTime || "08:30 AM"}).`
+                        });
+                    }
+                }
             }
         }
 
@@ -881,6 +938,14 @@ export const cancelLeave = async (req, res) => {
             }
             user.markModified("leaveBalance");
             await user.save();
+
+            sendLeaveDecisionNotification({
+                leave,
+                applicant: user,
+                actorId: callerId || leave.employeeId,
+                decisionStatus: "cancelled",
+                note: leave.cancellationReason
+            });
         }
 
         return res.status(200).json({

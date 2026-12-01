@@ -691,7 +691,7 @@ export const getTeamPerformance = async (req, res) => {
    Sends email + in-app notification to:
    1) Specific Employee, 2) Reporting Manager, 3) All Global Admins
 ───────────────────────────────────────────── */
-const sendLeaveDecisionNotification = async ({ leave, applicant, actorId, decisionStatus, note }) => {
+export const sendLeaveDecisionNotification = async ({ leave, applicant, actorId, decisionStatus, note }) => {
     try {
         const actor = actorId ? await User.findById(actorId).select("fullName firstName lastName email role profilePicture").lean() : null;
         const actorName = actor?.fullName || `${actor?.firstName || ""} ${actor?.lastName || ""}`.trim() || "HR / Manager";
@@ -734,28 +734,40 @@ const sendLeaveDecisionNotification = async ({ leave, applicant, actorId, decisi
         const statusConfig = {
             approved: {
                 label: "Approved",
-                gradient: "linear-gradient(135deg, #059669 0%, #047857 100%)",
+                headerBg: "#ECFDF5",
+                accentColor: "#059669",
                 badgeBg: "#ECFDF5",
                 badgeColor: "#065F46",
                 badgeBorder: "#A7F3D0"
             },
             manager_approved: {
                 label: "Manager Approved (Pending Admin Approval)",
-                gradient: "linear-gradient(135deg, #2D79C7 0%, #1F5EA8 100%)",
+                headerBg: "#EFF6FF",
+                accentColor: "#2D79C7",
                 badgeBg: "#EFF6FF",
                 badgeColor: "#1E40AF",
                 badgeBorder: "#BFDBFE"
             },
             rejected: {
                 label: "Rejected",
-                gradient: "linear-gradient(135deg, #E11D48 0%, #BE123C 100%)",
+                headerBg: "#FFF1F2",
+                accentColor: "#E11D48",
                 badgeBg: "#FFF1F2",
                 badgeColor: "#9F1239",
                 badgeBorder: "#FECDD3"
+            },
+            cancelled: {
+                label: "Cancelled",
+                headerBg: "#FFFBEB",
+                accentColor: "#D97706",
+                badgeBg: "#FFFBEB",
+                badgeColor: "#92400E",
+                badgeBorder: "#FDE68A"
             }
         }[decisionStatus] || {
             label: decisionStatus,
-            gradient: "linear-gradient(135deg, #2D79C7 0%, #1F5EA8 100%)",
+            headerBg: "#F8FAFC",
+            accentColor: "#2D79C7",
             badgeBg: "#F8FAFC",
             badgeColor: "#334155",
             badgeBorder: "#E2E8F0"
@@ -765,18 +777,23 @@ const sendLeaveDecisionNotification = async ({ leave, applicant, actorId, decisi
         const snippet = `${applicantName}'s ${formattedLeaveType} (${datesDisplay}) has been ${statusConfig.label} by ${actorName}.${note ? ` Note: ${note}` : ""}`;
 
         const cleanNote = (note || "").trim();
+        const noteLabel = decisionStatus === "rejected"
+            ? "Rejection Reason:"
+            : decisionStatus === "cancelled"
+            ? "Cancellation Reason:"
+            : "Note / Remarks:";
         const noteRowHtml = cleanNote ? `
             <tr>
-                <td style="padding: 8px 0; color: #64748B; font-weight: 600; vertical-align: top;">${decisionStatus === "rejected" ? "Rejection Reason:" : "Note / Remarks:"}</td>
+                <td style="padding: 8px 0; color: #64748B; font-weight: 600; vertical-align: top;">${noteLabel}</td>
                 <td style="padding: 8px 0; color: ${decisionStatus === "rejected" ? "#9F1239" : "#1E293B"}; font-weight: 600; white-space: pre-line;">${cleanNote}</td>
             </tr>
         ` : "";
 
         const emailHtml = `
-            <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 600px; margin: 0 auto; background: #ffffff; border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden;">
-                <div style="background: ${statusConfig.gradient}; padding: 24px; color: #ffffff;">
-                    <h2 style="margin: 0; font-size: 20px; font-weight: 700;">Leave Request ${statusConfig.label}</h2>
-                    <p style="margin: 6px 0 0 0; opacity: 0.9; font-size: 13px;">${formattedLeaveType} • ${datesDisplay}</p>
+            <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 600px; margin: 0 auto; background-color: #ffffff; border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden;">
+                <div style="background-color: ${statusConfig.headerBg}; border-bottom: 3px solid ${statusConfig.accentColor}; padding: 22px 24px; color: #0F172A;">
+                    <h2 style="margin: 0; font-size: 20px; font-weight: 700; color: #0F172A;">Leave Request ${statusConfig.label}</h2>
+                    <p style="margin: 6px 0 0 0; font-size: 13px; color: #334155; font-weight: 600;">${formattedLeaveType} • ${datesDisplay}</p>
                 </div>
 
                 <div style="padding: 24px;">
@@ -981,8 +998,16 @@ export const updateLeaveStatus = async (req, res) => {
             leave.status = "cancelled";
             leave.cancelledBy = callerId;
             leave.cancelledAt = new Date();
-            leave.cancellationReason = remarks || "Cancelled by Global Admin";
+            leave.cancellationReason = cleanRemarks || "Cancelled by Global Admin";
             await leave.save();
+
+            sendLeaveDecisionNotification({
+                leave,
+                applicant: user,
+                actorId: callerId,
+                decisionStatus: "cancelled",
+                note: leave.cancellationReason
+            });
 
             return res.status(200).json({
                 success: true,

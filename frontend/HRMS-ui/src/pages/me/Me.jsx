@@ -2626,21 +2626,65 @@ const ApplyLeaveModal = ({ isOpen, onClose, onSubmitSuccess, initialLeaveType = 
     const handleSubmit = async (e) => {
         e.preventDefault();
 
-        if (leaveType === "earned_leave") {
-            if (isProbationOrIntern()) {
-                toast.error("You are not eligible for earned leaves while on probation or internship.");
+        const userRole = (user?.role || "").toLowerCase();
+        const userEmail = (user?.email || "").toLowerCase();
+        const isGlobalAdmin = userRole === "global_admin" || userRole === "admin" || userRole === "management" ||
+            ["rishabhloomba860@gmail.com", "esha@ideafueled.com", "prashant.kumar@ideafueled.com"].includes(userEmail);
+
+        if (leaveType === "earned_leave" && !isGlobalAdmin && isProbationOrIntern()) {
+            toast.error("You are not eligible for earned leaves while on probation or internship.");
+            return;
+        }
+
+        if (startDate && !isGlobalAdmin) {
+            const todayIstStr = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+            const startStr = String(startDate).split("T")[0];
+            const [ty, tm, td] = todayIstStr.split("-").map(Number);
+            const [sy, sm, sd] = startStr.split("-").map(Number);
+            const todayUtcMid = Date.UTC(ty, tm - 1, td);
+            const startUtcMid = Date.UTC(sy, sm - 1, sd);
+            const advanceDays = Math.round((startUtcMid - todayUtcMid) / (1000 * 60 * 60 * 24));
+
+            if (advanceDays < 0) {
+                toast.error("You cannot apply for leave on a past date. Only Global Admins can apply leaves for past dates.");
                 return;
             }
-
-            const today = new Date();
-            today.setHours(0, 0, 0, 0);
-            const [y, m, d] = String(startDate).split("-").map(Number);
-            const reqStart = new Date(y, m - 1, d);
-            reqStart.setHours(0, 0, 0, 0);
-            const advanceDays = Math.round((reqStart.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-            if (advanceDays < 7) {
-                toast.error("Earned leave must be applied at least 7 days in advance.");
+            if (leaveType === "earned_leave" && advanceDays < 7) {
+                toast.error("Earned Leave must be applied at least 7 days in advance.");
                 return;
+            }
+            if (leaveType === "casual_leave" && advanceDays < 1) {
+                toast.error("Casual Leave must be applied at least 1 day in advance.");
+                return;
+            }
+            if (leaveType === "partial_leave" && advanceDays === 0) {
+                const userShift = user?.assignedShift || user?.shift;
+                const isFlexShift = Boolean(
+                    userShift && (
+                        (userShift.code && userShift.code.toUpperCase().includes("FLEX")) ||
+                        (userShift.name && userShift.name.toLowerCase().includes("flex")) ||
+                        userShift.startTime === "Anytime"
+                    )
+                );
+                if (!isFlexShift) {
+                    const startStrTime = String(userShift?.startTime || "08:30 AM").trim().toUpperCase();
+                    const m = startStrTime.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+                    let shiftStartMins = 510;
+                    if (m) {
+                        let hh = parseInt(m[1], 10);
+                        const mm = parseInt(m[2], 10);
+                        const mer = m[3];
+                        if (mer === "PM" && hh < 12) hh += 12;
+                        if (mer === "AM" && hh === 12) hh = 0;
+                        shiftStartMins = (hh * 60 + mm) % 1440;
+                    }
+                    const shiftStartUtcMs = Date.UTC(ty, tm - 1, td, 0, 0, 0) - (5.5 * 3600 * 1000) + (shiftStartMins * 60 * 1000);
+                    const cutoffMs = shiftStartUtcMs - (60 * 60 * 1000);
+                    if (Date.now() > cutoffMs) {
+                        toast.error(`Partial Leave for today must be applied at least 1 hour before your shift starts (${userShift?.startTime || "08:30 AM"}).`);
+                        return;
+                    }
+                }
             }
         }
 
