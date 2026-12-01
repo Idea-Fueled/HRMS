@@ -50,6 +50,7 @@ import {
 import { getTeamLeaves, updateLeaveStatus } from "../../services/team.service";
 import { Avatar } from "../../components/SharedComponents";
 import RichTextEditor from "../../components/RichTextEditor";
+import LeaveDecisionModal from "../../components/LeaveDecisionModal";
 
 /* ─────────────────────────────────────────────
    HELPERS & FORMATTERS
@@ -127,6 +128,7 @@ const Inbox = ({ initialFolder = "inbox" }) => {
     const [approvalFilter, setApprovalFilter] = useState("pending"); // "all" | "pending" | "approved" | "rejected"
     const [approvalSearch, setApprovalSearch] = useState("");
     const [processingLeaveId, setProcessingLeaveId] = useState(null);
+    const [leaveDecisionModal, setLeaveDecisionModal] = useState(null); // { leave, mode }
 
     const loadApprovals = useCallback(async () => {
         try {
@@ -190,6 +192,7 @@ const Inbox = ({ initialFolder = "inbox" }) => {
             toast.error(err.response?.data?.message || "Failed to update leave status.");
         } finally {
             setProcessingLeaveId(null);
+            setLeaveDecisionModal(null);
         }
     };
 
@@ -1305,7 +1308,7 @@ const Inbox = ({ initialFolder = "inbox" }) => {
                                                         <div className="flex items-center gap-2">
                                                             <button
                                                                 type="button"
-                                                                onClick={() => handleLeaveAction(req._id, "approved")}
+                                                                onClick={() => setLeaveDecisionModal({ leave: req, mode: "approved" })}
                                                                 disabled={processingLeaveId === req._id}
                                                                 className="flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm transition-all cursor-pointer disabled:opacity-50"
                                                             >
@@ -1314,7 +1317,7 @@ const Inbox = ({ initialFolder = "inbox" }) => {
                                                             </button>
                                                             <button
                                                                 type="button"
-                                                                onClick={() => handleLeaveAction(req._id, "rejected")}
+                                                                onClick={() => setLeaveDecisionModal({ leave: req, mode: "rejected" })}
                                                                 disabled={processingLeaveId === req._id}
                                                                 className="flex items-center gap-1.5 px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition-all cursor-pointer disabled:opacity-50"
                                                             >
@@ -1327,7 +1330,7 @@ const Inbox = ({ initialFolder = "inbox" }) => {
                                                             <div className="flex items-center gap-2">
                                                                 <button
                                                                     type="button"
-                                                                    onClick={() => handleLeaveAction(req._id, "approved")}
+                                                                    onClick={() => setLeaveDecisionModal({ leave: req, mode: "approved" })}
                                                                     disabled={processingLeaveId === req._id}
                                                                     className="flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm transition-all cursor-pointer disabled:opacity-50"
                                                                 >
@@ -1336,7 +1339,7 @@ const Inbox = ({ initialFolder = "inbox" }) => {
                                                                 </button>
                                                                 <button
                                                                     type="button"
-                                                                    onClick={() => handleLeaveAction(req._id, "rejected")}
+                                                                    onClick={() => setLeaveDecisionModal({ leave: req, mode: "rejected" })}
                                                                     disabled={processingLeaveId === req._id}
                                                                     className="flex items-center gap-1.5 px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition-all cursor-pointer disabled:opacity-50"
                                                                 >
@@ -1811,7 +1814,7 @@ const Inbox = ({ initialFolder = "inbox" }) => {
                                                     <div className="flex items-center gap-2 shrink-0">
                                                         <button
                                                             type="button"
-                                                            onClick={() => handleLeaveAction(matchingLeave._id, "approved")}
+                                                            onClick={() => setLeaveDecisionModal({ leave: matchingLeave, mode: "approved" })}
                                                             disabled={processingLeaveId === matchingLeave._id}
                                                             className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm disabled:opacity-50 transition-all cursor-pointer"
                                                         >
@@ -1820,7 +1823,7 @@ const Inbox = ({ initialFolder = "inbox" }) => {
                                                         </button>
                                                         <button
                                                             type="button"
-                                                            onClick={() => handleLeaveAction(matchingLeave._id, "rejected")}
+                                                            onClick={() => setLeaveDecisionModal({ leave: matchingLeave, mode: "rejected" })}
                                                             disabled={processingLeaveId === matchingLeave._id}
                                                             className="flex items-center gap-1.5 px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold disabled:opacity-50 transition-all cursor-pointer"
                                                         >
@@ -1833,7 +1836,7 @@ const Inbox = ({ initialFolder = "inbox" }) => {
                                                         <div className="flex items-center gap-2 shrink-0">
                                                             <button
                                                                 type="button"
-                                                                onClick={() => handleLeaveAction(matchingLeave._id, "approved")}
+                                                                onClick={() => setLeaveDecisionModal({ leave: matchingLeave, mode: "approved" })}
                                                                 disabled={processingLeaveId === matchingLeave._id}
                                                                 className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm disabled:opacity-50 transition-all cursor-pointer"
                                                             >
@@ -1842,7 +1845,7 @@ const Inbox = ({ initialFolder = "inbox" }) => {
                                                             </button>
                                                             <button
                                                                 type="button"
-                                                                onClick={() => handleLeaveAction(matchingLeave._id, "rejected")}
+                                                                onClick={() => setLeaveDecisionModal({ leave: matchingLeave, mode: "rejected" })}
                                                                 disabled={processingLeaveId === matchingLeave._id}
                                                                 className="flex items-center gap-1.5 px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold disabled:opacity-50 transition-all cursor-pointer"
                                                             >
@@ -2388,6 +2391,16 @@ const Inbox = ({ initialFolder = "inbox" }) => {
                     </div>
                 </div>
             )}
+            {/* Leave Approve/Reject Decision Modal */}
+            <LeaveDecisionModal
+                isOpen={!!leaveDecisionModal}
+                mode={leaveDecisionModal?.mode || "approved"}
+                employeeName={leaveDecisionModal?.leave?.name || ""}
+                leaveTypeLabel={leaveDecisionModal?.leave?.type || ""}
+                isGlobalAdmin={isGlobalAdmin}
+                onClose={() => setLeaveDecisionModal(null)}
+                onConfirm={(note) => handleLeaveAction(leaveDecisionModal.leave._id, leaveDecisionModal.mode, note)}
+            />
         </div>
     );
 };

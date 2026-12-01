@@ -2,6 +2,9 @@ import User from "../../models/users/user.model.js";
 import Leave from "../../models/leaves/leave.model.js";
 import Attendance from "../../models/attendance/attendance.model.js";
 import Performance from "../../models/performance/performance.model.js";
+import Email from "../../models/emails/email.model.js";
+import { emitToUser } from "../../socket/socket.js";
+import { dispatchExternalEmail } from "../../services/email.service.js";
 
 // Helper function to seed mock team data if DB has only the logged-in user
 const seedMockDataIfNeeded = async (currentUserId) => {
@@ -684,12 +687,203 @@ export const getTeamPerformance = async (req, res) => {
 };
 
 /* ─────────────────────────────────────────────
+   LEAVE DECISION NOTIFICATION HELPER
+   Sends email + in-app notification to:
+   1) Specific Employee, 2) Reporting Manager, 3) All Global Admins
+───────────────────────────────────────────── */
+const sendLeaveDecisionNotification = async ({ leave, applicant, actorId, decisionStatus, note }) => {
+    try {
+        const actor = actorId ? await User.findById(actorId).select("fullName firstName lastName email role profilePicture").lean() : null;
+        const actorName = actor?.fullName || `${actor?.firstName || ""} ${actor?.lastName || ""}`.trim() || "HR / Manager";
+        const applicantName = applicant?.fullName || `${applicant?.firstName || ""} ${applicant?.lastName || ""}`.trim() || "Employee";
+        const applicantEmpId = applicant?.employeeId || "—";
+
+        const globalAdminEmails = ["rishabhloomba860@gmail.com", "esha@ideafueled.com", "prashant.kumar@ideafueled.com"];
+        const globalAdmins = await User.find({
+            $or: [
+                { role: { $in: ["global_admin", "admin", "management"] } },
+                { email: { $in: globalAdminEmails } }
+            ]
+        }).select("_id email fullName role").lean();
+
+        const recipientUserIds = new Set();
+        // 1. Specific Employee
+        if (applicant?._id) recipientUserIds.add(applicant._id.toString());
+        // 2. Reporting Manager (and dotted manager if any)
+        if (applicant?.managerId) recipientUserIds.add(applicant.managerId.toString());
+        if (applicant?.dottedManagerId) recipientUserIds.add(applicant.dottedManagerId.toString());
+        // 3. Global Admins
+        globalAdmins.forEach(ga => {
+            if (ga?._id) recipientUserIds.add(ga._id.toString());
+        });
+
+        const recipients = await User.find({ _id: { $in: Array.from(recipientUserIds) } })
+            .select("_id email fullName role")
+            .lean();
+
+        const isPartial = leave.leaveType === "partial_leave";
+        const formattedLeaveType = isPartial
+            ? "Partial Leave (2 Hours)"
+            : String(leave.leaveType || "Leave").replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+
+        const startStr = leave.startDate ? new Date(leave.startDate).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "—";
+        const endStr = leave.endDate ? new Date(leave.endDate).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : startStr;
+        const datesDisplay = (!isPartial && endStr !== startStr) ? `${startStr} to ${endStr}` : startStr;
+        const daysCount = leave.totalDays !== undefined && leave.totalDays !== null ? leave.totalDays : 1;
+
+        const statusConfig = {
+            approved: {
+                label: "Approved",
+                gradient: "linear-gradient(135deg, #059669 0%, #047857 100%)",
+                badgeBg: "#ECFDF5",
+                badgeColor: "#065F46",
+                badgeBorder: "#A7F3D0"
+            },
+            manager_approved: {
+                label: "Manager Approved (Pending Admin Approval)",
+                gradient: "linear-gradient(135deg, #2D79C7 0%, #1F5EA8 100%)",
+                badgeBg: "#EFF6FF",
+                badgeColor: "#1E40AF",
+                badgeBorder: "#BFDBFE"
+            },
+            rejected: {
+                label: "Rejected",
+                gradient: "linear-gradient(135deg, #E11D48 0%, #BE123C 100%)",
+                badgeBg: "#FFF1F2",
+                badgeColor: "#9F1239",
+                badgeBorder: "#FECDD3"
+            }
+        }[decisionStatus] || {
+            label: decisionStatus,
+            gradient: "linear-gradient(135deg, #2D79C7 0%, #1F5EA8 100%)",
+            badgeBg: "#F8FAFC",
+            badgeColor: "#334155",
+            badgeBorder: "#E2E8F0"
+        };
+
+        const subject = `Leave ${statusConfig.label}: ${applicantName} (${applicantEmpId}) - ${formattedLeaveType}`;
+        const snippet = `${applicantName}'s ${formattedLeaveType} (${datesDisplay}) has been ${statusConfig.label} by ${actorName}.${note ? ` Note: ${note}` : ""}`;
+
+        const cleanNote = (note || "").trim();
+        const noteRowHtml = cleanNote ? `
+            <tr>
+                <td style="padding: 8px 0; color: #64748B; font-weight: 600; vertical-align: top;">${decisionStatus === "rejected" ? "Rejection Reason:" : "Note / Remarks:"}</td>
+                <td style="padding: 8px 0; color: ${decisionStatus === "rejected" ? "#9F1239" : "#1E293B"}; font-weight: 600; white-space: pre-line;">${cleanNote}</td>
+            </tr>
+        ` : "";
+
+        const emailHtml = `
+            <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 600px; margin: 0 auto; background: #ffffff; border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden;">
+                <div style="background: ${statusConfig.gradient}; padding: 24px; color: #ffffff;">
+                    <h2 style="margin: 0; font-size: 20px; font-weight: 700;">Leave Request ${statusConfig.label}</h2>
+                    <p style="margin: 6px 0 0 0; opacity: 0.9; font-size: 13px;">${formattedLeaveType} • ${datesDisplay}</p>
+                </div>
+
+                <div style="padding: 24px;">
+                    <p style="font-size: 14px; color: #374151; margin-top: 0;">
+                        Hello,
+                    </p>
+                    <p style="font-size: 14px; color: #374151;">
+                        The leave request for <strong>${applicantName}</strong> (${applicantEmpId}) has been
+                        <span style="display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: ${statusConfig.badgeBg}; color: ${statusConfig.badgeColor}; border: 1px solid ${statusConfig.badgeBorder};">
+                            ${statusConfig.label}
+                        </span>
+                        by <strong>${actorName}</strong>.
+                    </p>
+
+                    <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; padding: 16px; margin: 20px 0;">
+                        <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
+                            <tr>
+                                <td style="padding: 6px 0; color: #64748B; font-weight: 600; width: 150px;">Employee:</td>
+                                <td style="padding: 6px 0; color: #1E293B; font-weight: 700;">${applicantName} (${applicantEmpId})</td>
+                            </tr>
+                            <tr>
+                                <td style="padding: 6px 0; color: #64748B; font-weight: 600;">Leave Type:</td>
+                                <td style="padding: 6px 0; color: #2D79C7; font-weight: 700;">${formattedLeaveType}</td>
+                            </tr>
+                            <tr>
+                                <td style="padding: 6px 0; color: #64748B; font-weight: 600;">Dates:</td>
+                                <td style="padding: 6px 0; color: #1E293B;">${datesDisplay}</td>
+                            </tr>
+                            <tr>
+                                <td style="padding: 6px 0; color: #64748B; font-weight: 600;">Duration:</td>
+                                <td style="padding: 6px 0; color: #1E293B; font-weight: 700;">${daysCount} Day(s)${isPartial ? " (2 Hours)" : ""}</td>
+                            </tr>
+                            <tr>
+                                <td style="padding: 6px 0; color: #64748B; font-weight: 600;">Action Taken By:</td>
+                                <td style="padding: 6px 0; color: #1E293B; font-weight: 600;">${actorName}</td>
+                            </tr>
+                            ${noteRowHtml}
+                        </table>
+                    </div>
+
+                    <div style="text-align: center; margin-top: 20px;">
+                        <a href="${(process.env.FRONTEND_URL || "https://hrms.ideafueled.com").replace(/\/$/, "")}/me" style="background: #2D79C7; color: #ffffff; text-decoration: none; font-weight: 700; font-size: 13px; padding: 10px 20px; border-radius: 6px; display: inline-block;">
+                            View in HRMS
+                        </a>
+                    </div>
+                </div>
+
+                <div style="background: #F1F5F9; padding: 12px 24px; text-align: center; font-size: 11px; color: #94A3B8; border-top: 1px solid #E2E8F0;">
+                    Idea-Fueled HRMS Automated Notification
+                </div>
+            </div>
+        `;
+
+        for (const rec of recipients) {
+            const recEmail = (rec.email || "").toLowerCase();
+            if (!recEmail) continue;
+
+            const emailDoc = new Email({
+                sender: actor?._id || applicant._id,
+                senderEmail: actor?.email || "noreply@ideafueled.com",
+                senderName: actorName,
+                senderAvatar: actor?.profilePicture || "",
+                senderRole: actor?.role || "management",
+                to: [recEmail],
+                subject,
+                body: emailHtml,
+                snippet,
+                priority: "high",
+                labels: ["Leave", "Notification", `Leave-${statusConfig.label}`, `LeaveId:${leave._id}`],
+                userStates: [{
+                    user: rec._id,
+                    email: recEmail,
+                    folder: "inbox",
+                    isRead: false
+                }]
+            });
+            emailDoc.threadId = emailDoc._id;
+            await emailDoc.save();
+
+            emitToUser({ userId: rec._id, email: recEmail }, "new_email", {
+                email: emailDoc,
+                unreadCount: 1
+            });
+
+            try {
+                await dispatchExternalEmail({
+                    to: recEmail,
+                    subject,
+                    body: emailHtml
+                });
+            } catch (extErr) {
+                console.warn("External leave decision email skipped/failed for", recEmail, extErr.message);
+            }
+        }
+    } catch (notifErr) {
+        console.error("Failed to dispatch leave decision notification:", notifErr);
+    }
+};
+
+/* ─────────────────────────────────────────────
    UPDATE LEAVE STATUS ENDPOINT
 ───────────────────────────────────────────── */
 export const updateLeaveStatus = async (req, res) => {
     try {
         const { id } = req.params;
         const { status, remarks } = req.body;
+        const cleanRemarks = typeof remarks === "string" ? remarks.trim() : "";
         const callerId = req.user?.id || req.user?.userId;
         const callerRole = (req.user?.role || "").toLowerCase();
         const callerEmail = (req.user?.email || "").toLowerCase();
@@ -700,6 +894,13 @@ export const updateLeaveStatus = async (req, res) => {
 
         if (!["approved", "rejected", "cancelled"].includes(normalizedStatus)) {
             return res.status(400).json({ success: false, message: "Invalid status option. Choose approved, rejected, or cancelled." });
+        }
+
+        if (normalizedStatus === "rejected" && !cleanRemarks) {
+            return res.status(400).json({
+                success: false,
+                message: "Rejection reason / note is mandatory when rejecting a leave request."
+            });
         }
 
         const leave = await Leave.findById(id);
@@ -797,14 +998,14 @@ export const updateLeaveStatus = async (req, res) => {
                     status: "rejected",
                     actionBy: callerId,
                     actionAt: new Date(),
-                    remarks: remarks || ""
+                    remarks: cleanRemarks
                 };
             } else {
                 leave.managerApproval = {
                     status: "rejected",
                     actionBy: callerId,
                     actionAt: new Date(),
-                    remarks: remarks || ""
+                    remarks: cleanRemarks
                 };
             }
 
@@ -815,8 +1016,16 @@ export const updateLeaveStatus = async (req, res) => {
             }
 
             leave.status = "rejected";
-            leave.remarks = remarks || leave.remarks || "";
+            leave.remarks = cleanRemarks || leave.remarks || "";
             await leave.save();
+
+            sendLeaveDecisionNotification({
+                leave,
+                applicant: user,
+                actorId: callerId,
+                decisionStatus: "rejected",
+                note: cleanRemarks
+            });
 
             return res.status(200).json({
                 success: true,
@@ -833,10 +1042,10 @@ export const updateLeaveStatus = async (req, res) => {
                     status: "approved",
                     actionBy: callerId,
                     actionAt: new Date(),
-                    remarks: remarks || ""
+                    remarks: cleanRemarks
                 };
                 leave.approvedBy = callerId;
-                leave.remarks = remarks || leave.remarks || "";
+                leave.remarks = cleanRemarks || leave.remarks || "";
 
                 if (leave.status !== "approved") {
                     finalizeApprovalBalance();
@@ -845,6 +1054,14 @@ export const updateLeaveStatus = async (req, res) => {
 
                 leave.status = "approved";
                 await leave.save();
+
+                sendLeaveDecisionNotification({
+                    leave,
+                    applicant: user,
+                    actorId: callerId,
+                    decisionStatus: "approved",
+                    note: cleanRemarks
+                });
 
                 return res.status(200).json({
                     success: true,
@@ -858,11 +1075,19 @@ export const updateLeaveStatus = async (req, res) => {
                     status: "approved",
                     actionBy: callerId,
                     actionAt: new Date(),
-                    remarks: remarks || ""
+                    remarks: cleanRemarks
                 };
                 leave.status = "manager_approved";
-                leave.remarks = remarks || leave.remarks || "";
+                leave.remarks = cleanRemarks || leave.remarks || "";
                 await leave.save();
+
+                sendLeaveDecisionNotification({
+                    leave,
+                    applicant: user,
+                    actorId: callerId,
+                    decisionStatus: "manager_approved",
+                    note: cleanRemarks
+                });
 
                 return res.status(200).json({
                     success: true,

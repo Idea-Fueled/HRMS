@@ -19,6 +19,7 @@ import { useAuth } from "../../context/AuthContext";
 import { Avatar } from "../../components/SharedComponents";
 import { getTeamLeaves, updateLeaveStatus } from "../../services/team.service";
 import ConfirmDialog from "../../components/ConfirmDialog";
+import LeaveDecisionModal from "../../components/LeaveDecisionModal";
 
 export const RequestsApprovals = () => {
     const { user } = useAuth();
@@ -51,21 +52,22 @@ export const RequestsApprovals = () => {
         fetchRequests();
     }, [fetchRequests]);
 
-    const confirmActionTarget = async () => {
+    const confirmActionTarget = async (note = "") => {
         if (!actionTarget) return;
         const { req, action } = actionTarget;
         try {
             setProcessingId(req._id);
-            const res = await updateLeaveStatus(req._id, action);
+            const res = await updateLeaveStatus(req._id, action, note);
             if (res.data?.success) {
                 toast.success(`Request ${action} successfully.`);
                 await fetchRequests();
+                window.dispatchEvent(new CustomEvent("hrms:leave_status_updated"));
             } else {
                 toast.error(res.data?.message || "Failed to update request status.");
             }
         } catch (err) {
             console.error("Status update error:", err);
-            toast.error("Failed to update status.");
+            toast.error(err.response?.data?.message || "Failed to update status.");
         } finally {
             setProcessingId(null);
             setActionTarget(null);
@@ -348,19 +350,26 @@ export const RequestsApprovals = () => {
 
             </div>
 
-            {/* Approval / Rejection / Cancellation Confirm Dialog */}
+            {/* Leave Approve / Reject Decision Modal */}
+            <LeaveDecisionModal
+                isOpen={!!actionTarget && actionTarget.action !== "cancelled"}
+                mode={actionTarget?.action === "rejected" ? "rejected" : "approved"}
+                employeeName={actionTarget?.req?.name || ""}
+                leaveTypeLabel={actionTarget?.req?.type || ""}
+                isGlobalAdmin={isGlobalAdmin}
+                onClose={() => setActionTarget(null)}
+                onConfirm={(note) => confirmActionTarget(note)}
+            />
+
+            {/* Cancellation Confirm Dialog */}
             <ConfirmDialog
-                isOpen={!!actionTarget}
-                title={actionTarget?.action === "approved" ? "Approve Request" : actionTarget?.action === "cancelled" ? "Cancel Approved Leave" : "Reject Request"}
-                message={actionTarget?.action === "approved" 
-                    ? `Are you sure you want to approve ${actionTarget?.req?.type} for ${actionTarget?.req?.name}?` 
-                    : actionTarget?.action === "cancelled"
-                    ? `Are you sure you want to cancel this approved leave for ${actionTarget?.req?.name}? The ${actionTarget?.req?.duration || "leave days"} will be immediately refunded back to their leave balance.`
-                    : `Are you sure you want to decline ${actionTarget?.req?.type} for ${actionTarget?.req?.name}?`}
-                confirmLabel={actionTarget?.action === "approved" ? "Approve Request" : actionTarget?.action === "cancelled" ? "Cancel Leave & Refund" : "Reject Request"}
+                isOpen={!!actionTarget && actionTarget.action === "cancelled"}
+                title="Cancel Approved Leave"
+                message={`Are you sure you want to cancel this approved leave for ${actionTarget?.req?.name}? The ${actionTarget?.req?.duration || "leave days"} will be immediately refunded back to their leave balance.`}
+                confirmLabel="Cancel Leave & Refund"
                 cancelLabel="Cancel"
-                variant={actionTarget?.action === "approved" ? "info" : "danger"}
-                onConfirm={confirmActionTarget}
+                variant="danger"
+                onConfirm={() => confirmActionTarget("")}
                 onCancel={() => setActionTarget(null)}
             />
 

@@ -2756,9 +2756,14 @@ const TeamLeavesTab = () => {
 
     const handleConfirmAction = async () => {
         if (!actionModal.leave) return;
+        const trimmedRemarks = (actionModal.remarks || "").trim();
+        if (actionModal.status === "rejected" && !trimmedRemarks) {
+            toast.error("Please enter a rejection reason before rejecting.");
+            return;
+        }
         try {
             setActionModal(prev => ({ ...prev, isSubmitting: true }));
-            const res = await updateLeaveStatus(actionModal.leave._id, actionModal.status, actionModal.remarks);
+            const res = await updateLeaveStatus(actionModal.leave._id, actionModal.status, trimmedRemarks);
             if (res.data?.success) {
                 if (actionModal.status === "cancelled") {
                     toast.success("Leave cancelled successfully and days refunded to employee.");
@@ -3470,15 +3475,24 @@ const TeamLeavesTab = () => {
                             </div>
                         )}
 
-                        {/* Optional Remarks */}
+                        {/* Remarks / Rejection Reason */}
                         <div className="space-y-1 text-left">
                             <label className="text-xs font-bold text-gray-700">
-                                {actionModal.status === "cancelled" ? "Cancellation Reason" : "Remarks / Comments"} <span className="text-gray-400 font-normal">(Optional)</span>
+                                {actionModal.status === "cancelled"
+                                    ? "Cancellation Reason"
+                                    : actionModal.status === "rejected"
+                                    ? "Rejection Reason"
+                                    : "Approval Note / Comments"}{" "}
+                                {actionModal.status === "rejected" ? (
+                                    <span className="text-rose-500 font-bold">*</span>
+                                ) : (
+                                    <span className="text-gray-400 font-normal">(Optional)</span>
+                                )}
                             </label>
                             <textarea
                                 value={actionModal.remarks}
                                 onChange={(e) => setActionModal(prev => ({ ...prev, remarks: e.target.value }))}
-                                placeholder={actionModal.status === "cancelled" ? "State reason for cancelling this leave..." : actionModal.status === "rejected" ? "Provide reason for rejection..." : "Add any notes or approval comments..."}
+                                placeholder={actionModal.status === "cancelled" ? "State reason for cancelling this leave..." : actionModal.status === "rejected" ? "Provide reason for rejection (mandatory)..." : "Add any notes or approval comments (optional)..."}
                                 rows={3}
                                 className="w-full text-xs p-2.5 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#2D79C7]/20 text-gray-800 resize-none"
                             />
@@ -3496,9 +3510,9 @@ const TeamLeavesTab = () => {
                             </button>
                             <button
                                 type="button"
-                                disabled={actionModal.isSubmitting}
+                                disabled={actionModal.isSubmitting || (actionModal.status === "rejected" && !(actionModal.remarks || "").trim())}
                                 onClick={handleConfirmAction}
-                                className={`px-4 py-2 rounded-xl text-xs font-bold text-white transition-all cursor-pointer flex items-center gap-1.5 shadow-sm ${
+                                className={`px-4 py-2 rounded-xl text-xs font-bold text-white transition-all cursor-pointer flex items-center gap-1.5 shadow-sm disabled:opacity-50 ${
                                     actionModal.status === "approved"
                                         ? "bg-emerald-600 hover:bg-emerald-700"
                                         : "bg-rose-600 hover:bg-rose-700"
