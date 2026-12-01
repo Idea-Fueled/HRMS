@@ -286,6 +286,10 @@ const userScehma = new mongoose.Schema({
             pending: { type: Number, default: 0 }
         }
     },
+    lastLeaveAccrualMonth: {
+        type: String,
+        default: ""
+    },
 
     // status
     status: {

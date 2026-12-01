@@ -28,6 +28,7 @@ import { initSocket } from "./socket/socket.js";
 import { initDsrScheduler } from "./cron/dsrCron.js";
 import { initProbationScheduler } from "./cron/probationCron.js";
 import { initAttendanceReportsScheduler } from "./cron/attendanceReportsCron.js";
+import { initLeaveAccrualScheduler } from "./cron/leaveAccrualCron.js";
 
 const app = express();
 const httpServer = http.createServer(app);
@@ -90,6 +91,7 @@ initSocket(httpServer, allowedOrigins);
 initDsrScheduler();
 initProbationScheduler();
 initAttendanceReportsScheduler();
+initLeaveAccrualScheduler();
 
 app.get("/", (req, res) => {
     res.status(200).json({
