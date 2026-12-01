@@ -2653,11 +2653,11 @@ const ApplyLeaveModal = ({ isOpen, onClose, onSubmitSuccess, initialLeaveType = 
                 toast.error("Earned Leave must be applied at least 7 days in advance.");
                 return;
             }
-            if (leaveType === "casual_leave" && advanceDays < 1) {
-                toast.error("Casual Leave must be applied at least 1 day in advance.");
+            if (leaveType === "casual_leave" && advanceDays < 2) {
+                toast.error("Casual Leave must be applied at least 2 days in advance (cannot be applied on the day before or same day).");
                 return;
             }
-            if (leaveType === "partial_leave" && advanceDays === 0) {
+            if ((leaveType === "partial_leave" || leaveType === "sick_leave") && advanceDays === 0) {
                 const userShift = user?.assignedShift || user?.shift;
                 const isFlexShift = Boolean(
                     userShift && (
@@ -2679,9 +2679,16 @@ const ApplyLeaveModal = ({ isOpen, onClose, onSubmitSuccess, initialLeaveType = 
                         shiftStartMins = (hh * 60 + mm) % 1440;
                     }
                     const shiftStartUtcMs = Date.UTC(ty, tm - 1, td, 0, 0, 0) - (5.5 * 3600 * 1000) + (shiftStartMins * 60 * 1000);
-                    const cutoffMs = shiftStartUtcMs - (60 * 60 * 1000);
-                    if (Date.now() > cutoffMs) {
-                        toast.error(`Partial Leave for today must be applied at least 1 hour before your shift starts (${userShift?.startTime || "08:30 AM"}).`);
+                    const isPartialToday = leaveType === "partial_leave";
+                    const cutoffMs = isPartialToday ? shiftStartUtcMs - (60 * 60 * 1000) : shiftStartUtcMs;
+                    const isPastCutoff = isPartialToday ? Date.now() > cutoffMs : Date.now() >= cutoffMs;
+                    if (isPastCutoff) {
+                        const shiftLabel = userShift?.startTime || "08:30 AM";
+                        toast.error(
+                            isPartialToday
+                                ? `Partial Leave for today must be applied at least 1 hour before your shift starts (${shiftLabel}).`
+                                : `Sick Leave for today can only be applied before your shift starts (${shiftLabel}).`
+                        );
                         return;
                     }
                 }
