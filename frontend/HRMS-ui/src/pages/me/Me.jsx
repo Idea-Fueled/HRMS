@@ -5045,8 +5045,9 @@ const Me = () => {
         if (!employeeId) return;
         try {
             const res = await getTodayAttendanceLogs(employeeId);
-            if (res.data?.success && res.data.data) {
-                setTodayAttendance(res.data.data);
+            const liveData = res.data?.data || res.data?.attendance;
+            if (res.data?.success && liveData) {
+                setTodayAttendance(liveData);
             }
         } catch (err) {
             console.error("Error fetching today's attendance logs:", err);

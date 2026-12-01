@@ -1924,7 +1924,7 @@ const Dashboard = () => {
             ]);
 
             if (dashRes.data && dashRes.data.success) {
-                const liveAttendance = todayAttRes?.data?.data || dashRes.data.data.attendance;
+                const liveAttendance = todayAttRes?.data?.data || todayAttRes?.data?.attendance || dashRes.data.data.attendance;
                 setDashboardData({
                     ...dashRes.data.data,
                     attendance: liveAttendance

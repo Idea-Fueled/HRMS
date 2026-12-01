@@ -763,6 +763,7 @@ export const getTodayLogs = async (req, res) => {
                     activeWebRecord.isWebClockedIn = true;
                     return res.status(200).json({
                         success: true,
+                        data: activeWebRecord,
                         attendance: activeWebRecord,
                         logs: activeWebRecord.logs || []
                     });
