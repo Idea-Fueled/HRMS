@@ -31,6 +31,11 @@ const leaveSchema = new mongoose.Schema({
         type: String,
         default: ""
     },
+    halfDaySession: {
+        type: String,
+        enum: ["", "first_half", "second_half"],
+        default: ""
+    },
     reason: {
         type: String,
         required: true,

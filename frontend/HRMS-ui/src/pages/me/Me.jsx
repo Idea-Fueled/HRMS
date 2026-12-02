@@ -2527,11 +2527,13 @@ const ApplyLeaveModal = ({ isOpen, onClose, onSubmitSuccess, initialLeaveType = 
     const [startDate, setStartDate] = useState("");
     const [endDate, setEndDate] = useState("");
     const [isHalfDay, setIsHalfDay] = useState(false);
+    const [halfDaySession, setHalfDaySession] = useState("");
 
     useEffect(() => {
         if (isOpen && initialLeaveType) {
             const clean = typeof initialLeaveType === "string" ? initialLeaveType : "casual_leave";
             setLeaveType(clean);
+            setHalfDaySession("");
         }
     }, [isOpen, initialLeaveType]);
     
@@ -2636,6 +2638,11 @@ const ApplyLeaveModal = ({ isOpen, onClose, onSubmitSuccess, initialLeaveType = 
             return;
         }
 
+        if (!isPartial && isHalfDay && !["first_half", "second_half"].includes(halfDaySession)) {
+            toast.error("Please select First Half or Second Half for a Half Day leave.");
+            return;
+        }
+
         if (startDate && !isGlobalAdmin) {
             const todayIstStr = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
             const startStr = String(startDate).split("T")[0];
@@ -2644,6 +2651,7 @@ const ApplyLeaveModal = ({ isOpen, onClose, onSubmitSuccess, initialLeaveType = 
             const todayUtcMid = Date.UTC(ty, tm - 1, td);
             const startUtcMid = Date.UTC(sy, sm - 1, sd);
             const advanceDays = Math.round((startUtcMid - todayUtcMid) / (1000 * 60 * 60 * 24));
+            const isSecondHalfToday = !isPartial && isHalfDay && halfDaySession === "second_half" && advanceDays === 0;
 
             if (advanceDays < 0) {
                 toast.error("You cannot apply for leave on a past date. Only Global Admins can apply leaves for past dates.");
@@ -2653,11 +2661,11 @@ const ApplyLeaveModal = ({ isOpen, onClose, onSubmitSuccess, initialLeaveType = 
                 toast.error("Earned Leave must be applied at least 7 days in advance.");
                 return;
             }
-            if (leaveType === "casual_leave" && advanceDays < 2) {
-                toast.error("Casual Leave must be applied at least 2 days in advance (cannot be applied on the day before or same day).");
+            if (leaveType === "casual_leave" && !isSecondHalfToday && advanceDays < 2) {
+                toast.error("Casual Leave must be applied at least 2 days in advance (only Second Half Casual Leave can be applied on the same day).");
                 return;
             }
-            if ((leaveType === "partial_leave" || leaveType === "sick_leave") && advanceDays === 0) {
+            if ((leaveType === "partial_leave" || (leaveType === "sick_leave" && !isSecondHalfToday)) && advanceDays === 0) {
                 const userShift = user?.assignedShift || user?.shift;
                 const isFlexShift = Boolean(
                     userShift && (
@@ -2687,7 +2695,7 @@ const ApplyLeaveModal = ({ isOpen, onClose, onSubmitSuccess, initialLeaveType = 
                         toast.error(
                             isPartialToday
                                 ? `Partial Leave for today must be applied at least 1 hour before your shift starts (${shiftLabel}).`
-                                : `Sick Leave for today can only be applied before your shift starts (${shiftLabel}).`
+                                : `Sick Leave (Full Day / First Half) for today can only be applied before your shift starts (${shiftLabel}). You can still apply for Second Half Sick Leave.`
                         );
                         return;
                     }
@@ -2780,6 +2788,7 @@ const ApplyLeaveModal = ({ isOpen, onClose, onSubmitSuccess, initialLeaveType = 
                 totalDays: isPartial ? 0.25 : duration,
                 partialMinutes: isPartial ? 120 : 0,
                 partialTiming: partialTimingText,
+                halfDaySession: (!isPartial && isHalfDay) ? halfDaySession : "",
                 reason: reason.trim(),
                 notifyEmployees: cleanNotify
             });
@@ -2792,6 +2801,7 @@ const ApplyLeaveModal = ({ isOpen, onClose, onSubmitSuccess, initialLeaveType = 
                 setStartDate("");
                 setEndDate("");
                 setIsHalfDay(false);
+                setHalfDaySession("");
                 setPartialCategory("leaving_early");
                 setReason("");
                 setSelectedEmployees([]);
@@ -2914,17 +2924,41 @@ const ApplyLeaveModal = ({ isOpen, onClose, onSubmitSuccess, initialLeaveType = 
                     ) : (
                         <>
                             {/* Half Day Option Toggle */}
-                            <div className="flex items-center justify-between p-2.5 bg-blue-50/50 border border-blue-100 rounded-[10px]">
-                                <div>
-                                    <span className="text-xs font-extrabold text-slate-800 block">Apply as Half Day (0.5 Days)</span>
-                                    <span className="text-[10px] font-medium text-slate-500">Applies 0.5 days leave for single date</span>
+                            <div className="space-y-2.5">
+                                <div className="flex items-center justify-between p-2.5 bg-blue-50/50 border border-blue-100 rounded-[10px]">
+                                    <div>
+                                        <span className="text-xs font-extrabold text-slate-800 block">Apply as Half Day (0.5 Days)</span>
+                                        <span className="text-[10px] font-medium text-slate-500">Applies 0.5 days leave for single date</span>
+                                    </div>
+                                    <input
+                                        type="checkbox"
+                                        checked={isHalfDay}
+                                        onChange={(e) => {
+                                            const checked = e.target.checked;
+                                            setIsHalfDay(checked);
+                                            if (!checked) setHalfDaySession("");
+                                        }}
+                                        className="w-4 h-4 rounded border-gray-300 text-[#2D79C7] focus:ring-0 accent-[#2D79C7] cursor-pointer"
+                                    />
                                 </div>
-                                <input
-                                    type="checkbox"
-                                    checked={isHalfDay}
-                                    onChange={(e) => setIsHalfDay(e.target.checked)}
-                                    className="w-4 h-4 rounded border-gray-300 text-[#2D79C7] focus:ring-0 accent-[#2D79C7] cursor-pointer"
-                                />
+
+                                {isHalfDay && (
+                                    <div className="space-y-1.5">
+                                        <label className="text-gray-500 text-[10px] font-bold uppercase tracking-wider block">
+                                            Half Day Session <span className="text-rose-500">*</span>
+                                        </label>
+                                        <select
+                                            value={halfDaySession}
+                                            onChange={(e) => setHalfDaySession(e.target.value)}
+                                            required
+                                            className="w-full bg-[#F8FAFC] border border-gray-200 text-gray-700 text-[12px] font-semibold py-2 px-3 rounded-[8px] focus:outline-none focus:border-[#2D79C7] cursor-pointer"
+                                        >
+                                            <option value="">Select Half (Required)</option>
+                                            <option value="first_half">First Half</option>
+                                            <option value="second_half">Second Half</option>
+                                        </select>
+                                    </div>
+                                )}
                             </div>
 
                             {/* Date Inputs Grid */}
@@ -4332,14 +4366,14 @@ const AttendanceLogsAndRequestsHub = ({ todayAttendance }) => {
             );
 
             const isPartialLeave = leave && (
-                leave.leaveType === "partial_leave" || 
-                leave.partialMinutes > 0 || 
-                Number(leave.totalDays) === 0.5
+                leave.leaveType === "partial_leave" ||
+                leave.partialMinutes > 0
             );
+            const isHalfDayLeave = !!leave && !isPartialLeave && Number(leave.totalDays) === 0.5;
 
             // Partial Day badge ONLY when the employee has actually applied for a Partial Leave
             const isPartialDay = !!isPartialLeave;
-            const isFullDayLeave = !!leave && !isPartialDay;
+            const isFullDayLeave = !!leave && !isPartialDay && !isHalfDayLeave;
             const isHoliday = !!holiday;
 
             let effectiveHours = "—";
@@ -4373,6 +4407,41 @@ const AttendanceLogsAndRequestsHub = ({ todayAttendance }) => {
                     effectiveHours: effectiveHours === "—" ? "0m" : effectiveHours,
                     breakTaken: breakTaken === "—" ? "0m" : breakTaken,
                     grossHours: grossHours === "—" ? "0m" : grossHours,
+                    logs: record?.logs || [],
+                    hasLogs: hasPunches,
+                    workMode: record?.workMode || "Office",
+                    dailyWorkPlan: record?.dailyWorkPlan || "",
+                    wfhMessage: record?.wfhMessage || ""
+                };
+            }
+
+            // 1b. Half Day Leave (First Half / Second Half)
+            if (isHalfDayLeave) {
+                const halfLabel = leave.halfDaySession === "second_half"
+                    ? "Second Half Leave"
+                    : leave.halfDaySession === "first_half"
+                        ? "First Half Leave"
+                        : "Half Day Leave";
+                const leaveTypeName = leave.leaveType
+                    ? leave.leaveType.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase())
+                    : "Leave";
+                const combinedLabel = `${halfLabel} • ${leaveTypeName}`;
+                return {
+                    date: formattedDate,
+                    rawDate: dateObj,
+                    isToday: isToday || entry?.isToday,
+                    isWeekend,
+                    dayType: "half_day_leave",
+                    badgeType: "half_day_leave",
+                    halfLeaveBadge: halfLabel,
+                    halfLeaveType: leaveTypeName,
+                    rowStyle: "bg-[#FFFBEB]/60 hover:bg-[#FEF3C7]/70 border-b border-[#FDE68A]/70",
+                    statusText: combinedLabel,
+                    arrival: punctuality.tag || combinedLabel,
+                    isLate: punctuality.isLate,
+                    effectiveHours: hasPunches ? effectiveHours : "—",
+                    breakTaken: hasPunches ? breakTaken : "—",
+                    grossHours: hasPunches ? grossHours : "—",
                     logs: record?.logs || [],
                     hasLogs: hasPunches,
                     workMode: record?.workMode || "Office",
@@ -4735,6 +4804,13 @@ const AttendanceLogsAndRequestsHub = ({ todayAttendance }) => {
                                                                 Partial Day
                                                             </span>
                                                         )}
+
+                                                        {/* Half Day Leave Badge */}
+                                                        {row.badgeType === "half_day_leave" && (
+                                                            <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-[4px] text-[10px] font-extrabold tracking-wide bg-amber-100 text-amber-800 border border-amber-300 select-none shadow-2xs font-sans">
+                                                                {row.halfLeaveBadge || "Half Day Leave"}
+                                                            </span>
+                                                        )}
                                                     </div>
                                                 </td>
                                                 
@@ -4752,6 +4828,21 @@ const AttendanceLogsAndRequestsHub = ({ todayAttendance }) => {
                                                         <span className="text-xs font-semibold text-amber-800">
                                                             Leave
                                                         </span>
+                                                    ) : row.dayType === "half_day_leave" ? (
+                                                        <div className="flex items-center gap-2 flex-wrap">
+                                                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                                                                <span>{row.statusText}</span>
+                                                            </span>
+                                                            {row.hasLogs && row.arrival && row.arrival !== row.statusText && (
+                                                                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold border ${
+                                                                    row.isLate
+                                                                        ? "bg-amber-50 text-amber-700 border-amber-200"
+                                                                        : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                                                }`}>
+                                                                    {row.arrival}
+                                                                </span>
+                                                            )}
+                                                        </div>
                                                     ) : row.isWfh ? (
                                                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
                                                             <Home className="w-3 h-3" />

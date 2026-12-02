@@ -67,6 +67,7 @@ export const applyLeave = async (req, res) => {
             totalDays,
             partialMinutes,
             partialTiming,
+            halfDaySession,
             reason,
             notifyEmployees,
         } = req.body;
@@ -91,6 +92,15 @@ export const applyLeave = async (req, res) => {
             return res.status(400).json({
                 success: false,
                 message: "All required fields must be provided.",
+            });
+        }
+
+        const isHalfDayLeave = !isPartial && days === 0.5;
+        const normalizedHalfSession = isHalfDayLeave ? String(halfDaySession || "").trim() : "";
+        if (isHalfDayLeave && !["first_half", "second_half"].includes(normalizedHalfSession)) {
+            return res.status(400).json({
+                success: false,
+                message: "Please select First Half or Second Half for a Half Day leave.",
             });
         }
 
@@ -141,14 +151,16 @@ export const applyLeave = async (req, res) => {
                 });
             }
 
-            if (leaveType === "casual_leave" && diffDays < 2) {
+            const isSecondHalfToday = isHalfDayLeave && normalizedHalfSession === "second_half" && diffDays === 0;
+
+            if (leaveType === "casual_leave" && !isSecondHalfToday && diffDays < 2) {
                 return res.status(400).json({
                     success: false,
-                    message: "Casual Leave must be applied at least 2 days in advance (cannot be applied on the day before or same day)."
+                    message: "Casual Leave must be applied at least 2 days in advance (only Second Half Casual Leave can be applied on the same day)."
                 });
             }
 
-            if ((leaveType === "partial_leave" || leaveType === "sick_leave") && diffDays === 0) {
+            if ((leaveType === "partial_leave" || (leaveType === "sick_leave" && !isSecondHalfToday)) && diffDays === 0) {
                 const userShift = await getEmployeeShift(employeeId);
                 const isFlexShift = Boolean(
                     userShift && (
@@ -170,7 +182,7 @@ export const applyLeave = async (req, res) => {
                             success: false,
                             message: isPartialToday
                                 ? `Partial Leave for today must be applied at least 1 hour before your shift starts (${shiftLabel}).`
-                                : `Sick Leave for today can only be applied before your shift starts (${shiftLabel}).`
+                                : `Sick Leave (Full Day / First Half) for today can only be applied before your shift starts (${shiftLabel}). You can still apply for Second Half Sick Leave.`
                         });
                     }
                 }
@@ -287,6 +299,7 @@ export const applyLeave = async (req, res) => {
             totalDays: days,
             partialMinutes: isPartial ? (Number(partialMinutes) || 120) : 0,
             partialTiming: isPartial ? (partialTiming || "Leaving Early") : "",
+            halfDaySession: normalizedHalfSession,
             reason,
         });
 
