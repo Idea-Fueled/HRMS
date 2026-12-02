@@ -4192,9 +4192,10 @@ const AttendanceLogsAndRequestsHub = ({ todayAttendance }) => {
             }
         });
 
-        // Index leaves by IST date key YYYY-MM-DD
+        // Index leaves by IST date key YYYY-MM-DD (exclude rejected & cancelled leaves)
         (leavesList || []).forEach(l => {
-            if (!l || l.status === "rejected" || !l.startDate) return;
+            const st = String(l?.status || "").toLowerCase();
+            if (!l || st === "rejected" || st === "cancelled" || !l.startDate) return;
             const s = new Date(l.startDate);
             const e = new Date(l.endDate || l.startDate);
             let curr = new Date(s);
