@@ -7,8 +7,6 @@ import ActivityLog from "../../models/logs/activityLog.model.js";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
-import speakeasy from "speakeasy";
-import QRCode from "qrcode";
 import { uploadToCloudinary, deleteFromCloudinary } from "../../services/cloudinary.service.js";
 import { dispatchExternalEmail, sendPasswordResetEmail, sendAccountWelcomeEmail, sendAdminPasswordResetNotification } from "../../services/email.service.js";
 import { emitToUser } from "../../socket/socket.js";
@@ -217,20 +215,50 @@ export const registerUser = async (req, res) => {
     }
 };
 
-const normalizePhoneDigits = (val) => String(val || "").replace(/\D/g, "");
-
-const phonesMatch = (storedPhone, providedPhone) => {
-    const a = normalizePhoneDigits(storedPhone);
-    const b = normalizePhoneDigits(providedPhone);
-    if (!a || !b) return false;
-    if (a === b) return true;
-    if (a.length >= 10 && b.length >= 10) {
-        return a.slice(-10) === b.slice(-10);
-    }
-    return false;
-};
-
 const getTodayIstStr = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+
+const hashOtp = (otp) => crypto.createHash("sha256").update(String(otp)).digest("hex");
+
+const sendLoginOtpForUser = async (user) => {
+    const otp = crypto.randomInt(100000, 1000000).toString();
+    user.loginOtp = hashOtp(otp);
+    user.loginOtpExpires = new Date(Date.now() + 10 * 60 * 1000);
+    await user.save();
+
+    const recipientName = user.fullName || user.firstName || "User";
+    const emailHtml = `
+        <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 520px; margin: 0 auto; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden;">
+            <div style="background: #0F2C59; padding: 20px 24px; color: #ffffff;">
+                <h2 style="margin: 0; font-size: 18px; font-weight: 700; color: #ffffff;">HRMS Login Verification OTP</h2>
+            </div>
+            <div style="padding: 24px; color: #1E293B;">
+                <p style="margin: 0 0 12px 0; font-size: 14px; color: #1E293B;">Hello <strong>${recipientName}</strong>,</p>
+                <p style="margin: 0 0 18px 0; font-size: 14px; color: #334155;">Use the following 6-digit One-Time Password (OTP) to complete your HRMS sign in. This OTP is valid for <strong>10 minutes</strong>.</p>
+                <div style="background: #F1F5F9; border: 1px dashed #2D79C7; border-radius: 10px; padding: 16px; text-align: center; margin: 16px 0;">
+                    <span style="font-size: 28px; font-weight: 800; letter-spacing: 8px; color: #0F2C59; font-family: monospace;">${otp}</span>
+                </div>
+                <p style="margin: 16px 0 0 0; font-size: 12px; color: #64748B;">If you did not attempt to sign in, please ignore this email or contact your administrator.</p>
+            </div>
+        </div>
+    `;
+
+    const mailRes = await dispatchExternalEmail({
+        to: user.email,
+        subject: `HRMS Login OTP: ${otp}`,
+        html: emailHtml,
+        text: `Hello ${recipientName}, your HRMS login OTP is ${otp}. Valid for 10 minutes.`
+    });
+
+    if (!mailRes?.success) {
+        throw new Error(mailRes?.error || "Failed to send OTP email. Please try again.");
+    }
+
+    return jwt.sign(
+        { id: user._id, purpose: "email_otp" },
+        process.env.JWT_SECRET,
+        { expiresIn: "10m" }
+    );
+};
 
 const completeUserLogin = async (user, req, res) => {
     const globalAdminEmails = ["rishabhloomba860@gmail.com", "esha@ideafueled.com", "prashant.kumar@ideafueled.com", "prashant@ideafueled.com", "puneet@ideafueled.com"];
@@ -287,7 +315,8 @@ const completeUserLogin = async (user, req, res) => {
     }
 
     user.password = undefined;
-    user.mfaSecret = undefined;
+    user.loginOtp = undefined;
+    user.loginOtpExpires = undefined;
 
     const isProduction = process.env.NODE_ENV === "production";
     res.cookie("token", token, {
@@ -306,20 +335,18 @@ const completeUserLogin = async (user, req, res) => {
 
 export const loginUser = async (req, res) => {
     try {
-        const { email, phoneNumber, password } = req.body;
+        const { email, password } = req.body;
 
-        // Validation: all 3 fields (Email, Phone Number, Password) are mandatory
-        if (!email || !phoneNumber || !password) {
+        if (!email || !password) {
             return res.status(400).json({
                 success: false,
-                message: "Email, Phone Number, and Password are all required.",
+                message: "Email and Password are required.",
             });
         }
 
-        // Find User
         const user = await User.findOne({
             email: email.toLowerCase().trim(),
-        }).select("+password +mfaSecret")
+        }).select("+password")
           .populate("managerId", "fullName firstName lastName email designation department profilePicture employeeId")
           .populate("dottedManagerId", "fullName firstName lastName email designation department profilePicture employeeId");
 
@@ -330,7 +357,6 @@ export const loginUser = async (req, res) => {
             });
         }
 
-        // Compare Password
         const isPasswordCorrect = await bcrypt.compare(password, user.password);
         if (!isPasswordCorrect) {
             return res.status(401).json({
@@ -339,71 +365,24 @@ export const loginUser = async (req, res) => {
             });
         }
 
-        // Verify Phone Number
-        if (!user.phoneNumber) {
-            return res.status(401).json({
-                success: false,
-                message: "Phone number is not registered on your profile. Please contact HR/Admin.",
-            });
-        }
-        if (!phonesMatch(user.phoneNumber, phoneNumber)) {
-            return res.status(401).json({
-                success: false,
-                message: "Invalid credentials. Phone number does not match our records.",
-            });
+        // On 2026-12-03: require Email OTP on every login.
+        // From tomorrow onwards: require Email OTP only on the first login of each IST day.
+        const todayIst = getTodayIstStr();
+        const forceOtpEveryLoginToday = todayIst === "2026-12-03";
+        if (!forceOtpEveryLoginToday && user.lastOtpVerifiedDate === todayIst) {
+            return await completeUserLogin(user, req, res);
         }
 
-        // Always require Authenticator MFA on every login:
-        // First time (!user.mfaEnabled): show QR code to scan & verify.
-        // Subsequent logins (user.mfaEnabled): require 6-digit Authenticator code.
-        const mfaToken = jwt.sign(
-            { id: user._id, purpose: "mfa_verify" },
-            process.env.JWT_SECRET,
-            { expiresIn: "10m" }
-        );
-
-        if (!user.mfaEnabled) {
-            let secretBase32 = user.mfaSecret;
-            let otpauthUrl = "";
-            if (!secretBase32) {
-                const secret = speakeasy.generateSecret({
-                    name: `HRMS (${user.email})`,
-                    issuer: "HRMS"
-                });
-                secretBase32 = secret.base32;
-                otpauthUrl = secret.otpauth_url;
-                user.mfaSecret = secretBase32;
-                await user.save();
-            } else {
-                otpauthUrl = speakeasy.otpauthURL({
-                    secret: secretBase32,
-                    label: `HRMS (${user.email})`,
-                    issuer: "HRMS",
-                    encoding: "base32"
-                });
-            }
-            const qrCodeDataUrl = await QRCode.toDataURL(otpauthUrl);
-            return res.status(200).json({
-                success: true,
-                mfaRequired: true,
-                mfaSetupRequired: true,
-                mfaToken,
-                qrCodeDataUrl,
-                manualKey: secretBase32,
-                message: "Scan the QR code in your Authenticator app and enter the 6-digit code."
-            });
-        }
-
+        const otpToken = await sendLoginOtpForUser(user);
         return res.status(200).json({
             success: true,
-            mfaRequired: true,
-            mfaSetupRequired: false,
-            mfaToken,
-            message: "Enter the 6-digit code from your Authenticator app."
+            otpRequired: true,
+            otpToken,
+            email: user.email,
+            message: `A 6-digit OTP has been sent to ${user.email}.`,
         });
     } catch (error) {
         console.error("Login User Error:", error);
-
         return res.status(500).json({
             success: false,
             message: error.message,
@@ -411,65 +390,66 @@ export const loginUser = async (req, res) => {
     }
 };
 
-export const verifyMfaLogin = async (req, res) => {
+export const verifyLoginOtp = async (req, res) => {
     try {
-        const { mfaToken, code } = req.body;
-        if (!mfaToken || !code) {
+        const { otpToken, otp } = req.body;
+        if (!otpToken || !otp) {
             return res.status(400).json({
                 success: false,
-                message: "Verification token and 6-digit Authenticator code are required.",
+                message: "Verification session and 6-digit OTP are required.",
             });
         }
 
         let decoded;
         try {
-            decoded = jwt.verify(mfaToken, process.env.JWT_SECRET);
+            decoded = jwt.verify(otpToken, process.env.JWT_SECRET);
         } catch {
             return res.status(401).json({
                 success: false,
-                message: "Verification session expired. Please sign in again.",
+                message: "OTP session expired. Please sign in again.",
             });
         }
 
-        if (!decoded || decoded.purpose !== "mfa_verify" || !decoded.id) {
+        if (!decoded || decoded.purpose !== "email_otp" || !decoded.id) {
             return res.status(401).json({
                 success: false,
-                message: "Invalid verification session.",
+                message: "Invalid OTP session.",
             });
         }
 
         const user = await User.findById(decoded.id)
-            .select("+mfaSecret")
+            .select("+loginOtp +loginOtpExpires")
             .populate("managerId", "fullName firstName lastName email designation department profilePicture employeeId")
             .populate("dottedManagerId", "fullName firstName lastName email designation department profilePicture employeeId");
 
-        if (!user || !user.mfaSecret) {
-            return res.status(404).json({
+        if (!user || !user.loginOtp || !user.loginOtpExpires) {
+            return res.status(400).json({
                 success: false,
-                message: "Authenticator setup not found. Please sign in again.",
+                message: "No active OTP found. Please resend OTP or sign in again.",
             });
         }
 
-        const cleanCode = String(code).replace(/\s+/g, "");
-        const verified = speakeasy.totp.verify({
-            secret: user.mfaSecret,
-            encoding: "base32",
-            token: cleanCode,
-            window: 1,
-        });
-
-        if (!verified) {
+        if (new Date(user.loginOtpExpires).getTime() < Date.now()) {
             return res.status(401).json({
                 success: false,
-                message: "Invalid Authenticator code. Please check your app and try again.",
+                message: "OTP has expired. Please click Resend OTP.",
             });
         }
 
-        user.mfaEnabled = true;
-        user.lastMfaVerifiedDate = getTodayIstStr();
+        const cleanOtp = String(otp).replace(/\s+/g, "");
+        if (hashOtp(cleanOtp) !== user.loginOtp) {
+            return res.status(401).json({
+                success: false,
+                message: "Invalid OTP. Please check your email and try again.",
+            });
+        }
+
+        user.loginOtp = "";
+        user.loginOtpExpires = null;
+        user.lastOtpVerifiedDate = getTodayIstStr();
         return await completeUserLogin(user, req, res);
     } catch (error) {
-        console.error("Verify MFA Error:", error);
+        console.error("Verify Login OTP Error:", error);
         return res.status(500).json({
             success: false,
             message: error.message,
@@ -477,32 +457,40 @@ export const verifyMfaLogin = async (req, res) => {
     }
 };
 
-export const resetUserMfa = async (req, res) => {
+export const resendLoginOtp = async (req, res) => {
     try {
-        const callerRole = (req.user?.role || "").toLowerCase();
-        if (!["global_admin", "admin", "hr", "management"].includes(callerRole)) {
-            return res.status(403).json({
+        const { otpToken } = req.body;
+        if (!otpToken) {
+            return res.status(400).json({ success: false, message: "OTP session token is required." });
+        }
+
+        let decoded;
+        try {
+            decoded = jwt.verify(otpToken, process.env.JWT_SECRET);
+        } catch {
+            return res.status(401).json({
                 success: false,
-                message: "Unauthorized: Only HR or Global Admins can reset Authenticator 2FA.",
+                message: "OTP session expired. Please sign in again.",
             });
         }
 
-        const targetUser = await User.findById(req.params.id);
-        if (!targetUser) {
-            return res.status(404).json({ success: false, message: "Employee not found." });
+        if (!decoded || decoded.purpose !== "email_otp" || !decoded.id) {
+            return res.status(401).json({ success: false, message: "Invalid OTP session." });
         }
 
-        targetUser.mfaSecret = "";
-        targetUser.mfaEnabled = false;
-        targetUser.lastMfaVerifiedDate = "";
-        await targetUser.save();
+        const user = await User.findById(decoded.id);
+        if (!user) {
+            return res.status(404).json({ success: false, message: "User not found." });
+        }
 
+        const newOtpToken = await sendLoginOtpForUser(user);
         return res.status(200).json({
             success: true,
-            message: `Authenticator 2FA reset for ${targetUser.fullName || targetUser.email}. They can scan a new QR code on next login.`,
+            otpToken: newOtpToken,
+            message: `A new 6-digit OTP has been sent to ${user.email}.`,
         });
     } catch (error) {
-        console.error("Reset MFA Error:", error);
+        console.error("Resend Login OTP Error:", error);
         return res.status(500).json({ success: false, message: error.message });
     }
 };

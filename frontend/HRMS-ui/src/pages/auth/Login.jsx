@@ -3,25 +3,24 @@ import { useNavigate, Navigate } from "react-router-dom";
 import { loginUser, getCurrentUser, forgotPasswordRequest } from "../../services/auth.service";
 import { useAuth } from "../../context/AuthContext";
 import ideaFueledLogo from "../../assets/IF-black.png";
-import { Mail, Phone, Lock, AlertCircle, ArrowRight, Eye, EyeOff, KeyRound, CheckCircle2, ArrowLeft, ShieldCheck, Copy, Check } from "lucide-react";
+import { Mail, Lock, AlertCircle, ArrowRight, Eye, EyeOff, KeyRound, CheckCircle2, ArrowLeft, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { unlockAudio } from "../../utils/audioChime";
-import { verifyMfaCode } from "../../services/auth.service";
+import { verifyLoginOtp, resendLoginOtp } from "../../services/auth.service";
 
 const Login = () => {
     const [email, setEmail] = useState("");
-    const [phoneNumber, setPhoneNumber] = useState("");
     const [password, setPassword] = useState("");
     const [showPassword, setShowPassword] = useState(false);
-    const [errors, setErrors] = useState({ email: "", phoneNumber: "", password: "" });
+    const [errors, setErrors] = useState({ email: "", password: "" });
     const [loading, setLoading] = useState(false);
 
-    // Authenticator 2FA states
-    const [mfaState, setMfaState] = useState(null); // { mfaToken, mfaSetupRequired, qrCodeDataUrl, manualKey }
-    const [mfaCode, setMfaCode] = useState("");
-    const [mfaError, setMfaError] = useState("");
-    const [mfaLoading, setMfaLoading] = useState(false);
-    const [copiedKey, setCopiedKey] = useState(false);
+    // Email OTP verification states
+    const [otpState, setOtpState] = useState(null); // { otpToken, email }
+    const [otpCode, setOtpCode] = useState("");
+    const [otpError, setOtpError] = useState("");
+    const [otpLoading, setOtpLoading] = useState(false);
+    const [resendingOtp, setResendingOtp] = useState(false);
 
     // Forgot password states
     const [isForgotOpen, setIsForgotOpen] = useState(false);
@@ -115,26 +114,46 @@ const Login = () => {
         }
     };
 
-    const handleMfaSubmit = async (e) => {
+    const handleOtpSubmit = async (e) => {
         e.preventDefault();
-        setMfaError("");
-        const cleanCode = mfaCode.replace(/\s+/g, "");
-        if (!/^\d{6}$/.test(cleanCode)) {
-            setMfaError("Please enter a valid 6-digit Authenticator code.");
+        setOtpError("");
+        const cleanOtp = otpCode.replace(/\s+/g, "");
+        if (!/^\d{6}$/.test(cleanOtp)) {
+            setOtpError("Please enter a valid 6-digit OTP.");
             return;
         }
         try {
-            setMfaLoading(true);
-            const res = await verifyMfaCode(mfaState.mfaToken, cleanCode);
+            setOtpLoading(true);
+            const res = await verifyLoginOtp(otpState.otpToken, cleanOtp);
             if (res.data?.success) {
                 await finalizeLogin(res.data);
             } else {
-                setMfaError(res.data?.message || "Invalid Authenticator code.");
+                setOtpError(res.data?.message || "Invalid OTP.");
             }
         } catch (err) {
-            setMfaError(err.response?.data?.message || "Invalid Authenticator code. Please try again.");
+            setOtpError(err.response?.data?.message || "Invalid OTP. Please try again.");
         } finally {
-            setMfaLoading(false);
+            setOtpLoading(false);
+        }
+    };
+
+    const handleResendOtp = async () => {
+        if (!otpState?.otpToken || resendingOtp) return;
+        try {
+            setResendingOtp(true);
+            const res = await resendLoginOtp(otpState.otpToken);
+            if (res.data?.success) {
+                setOtpState(prev => ({ ...prev, otpToken: res.data.otpToken || prev.otpToken }));
+                setOtpCode("");
+                setOtpError("");
+                toast.success(res.data.message || "A new OTP has been sent to your email.");
+            } else {
+                toast.error(res.data?.message || "Failed to resend OTP.");
+            }
+        } catch (err) {
+            toast.error(err.response?.data?.message || "Failed to resend OTP.");
+        } finally {
+            setResendingOtp(false);
         }
     };
 
@@ -142,22 +161,13 @@ const Login = () => {
         e.preventDefault();
 
         let hasErrors = false;
-        const newErrors = { email: "", phoneNumber: "", password: "" };
+        const newErrors = { email: "", password: "" };
 
         if (!email.trim()) {
             newErrors.email = "Email address is required.";
             hasErrors = true;
         } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
             newErrors.email = "Please enter a valid email address.";
-            hasErrors = true;
-        }
-
-        const phoneDigits = phoneNumber.replace(/\D/g, "");
-        if (!phoneNumber.trim()) {
-            newErrors.phoneNumber = "Phone number is required.";
-            hasErrors = true;
-        } else if (phoneDigits.length < 6) {
-            newErrors.phoneNumber = "Please enter a valid registered phone number.";
             hasErrors = true;
         }
 
@@ -172,29 +182,27 @@ const Login = () => {
         try {
             setLoading(true);
 
-            const response = await loginUser(email.trim(), phoneNumber.trim(), password);
+            const response = await loginUser(email.trim(), password);
 
             if (response.data && response.data.success) {
-                if (response.data.mfaRequired) {
-                    setMfaState({
-                        mfaToken: response.data.mfaToken,
-                        mfaSetupRequired: Boolean(response.data.mfaSetupRequired),
-                        qrCodeDataUrl: response.data.qrCodeDataUrl || "",
-                        manualKey: response.data.manualKey || "",
+                if (response.data.otpRequired) {
+                    setOtpState({
+                        otpToken: response.data.otpToken,
+                        email: response.data.email || email.trim(),
                     });
-                    setMfaCode("");
-                    setMfaError("");
-                    toast.info(response.data.message || "Enter your 6-digit Authenticator code.");
+                    setOtpCode("");
+                    setOtpError("");
+                    toast.success(response.data.message || "OTP sent to your email.");
                     return;
                 }
                 await finalizeLogin(response.data);
             } else {
-                toast.error(response.data?.message || "Invalid credentials.");
+                toast.error(response.data?.message || "Invalid email or password.");
             }
         } catch (err) {
             console.error("Login error:", err);
             if (err.response) {
-                toast.error(err.response.data?.message || "Invalid credentials.");
+                toast.error(err.response.data?.message || "Invalid email or password.");
             } else {
                 toast.error("Unable to connect to server. Please try again.");
             }
@@ -340,88 +348,57 @@ const Login = () => {
                                     </>
                                 )}
                             </div>
-                        ) : mfaState ? (
-                            /* AUTHENTICATOR 2FA VERIFICATION VIEW */
+                        ) : otpState ? (
+                            /* EMAIL OTP VERIFICATION VIEW */
                             <div className="space-y-5 animate-fadeIn">
                                 <div className="text-center mb-4">
                                     <div className="w-12 h-12 rounded-2xl bg-[#2D79C7]/10 border border-[#2D79C7]/20 flex items-center justify-center mx-auto text-[#2D79C7] mb-3">
                                         <ShieldCheck className="w-6 h-6" />
                                     </div>
                                     <h2 className="text-[#1E1E1E] text-2xl font-bold tracking-tight">
-                                        {mfaState.mfaSetupRequired ? "Setup Authenticator 2FA" : "Two-Factor Verification"}
+                                        Verify Login OTP
                                     </h2>
                                     <p className="text-slate-500 text-[12.5px] font-medium mt-1.5 leading-relaxed">
-                                        {mfaState.mfaSetupRequired
-                                            ? "Authenticator not linked yet — scan this QR code in Google/Microsoft Authenticator and enter the 6-digit code."
-                                            : "Enter the 6-digit code from your Authenticator app to sign in."}
+                                        We sent a 6-digit OTP to <strong className="text-slate-800">{otpState.email}</strong>. Enter it below to sign in.
                                     </p>
                                 </div>
 
-                                {mfaState.mfaSetupRequired && mfaState.qrCodeDataUrl && (
-                                    <div className="bg-white/90 border border-slate-200 rounded-2xl p-4 flex flex-col items-center gap-3">
-                                        <img
-                                            src={mfaState.qrCodeDataUrl}
-                                            alt="Authenticator QR Code"
-                                            className="w-40 h-40 rounded-lg border border-slate-100"
-                                        />
-                                        {mfaState.manualKey && (
-                                            <div className="w-full flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
-                                                <span className="text-[11px] font-mono text-slate-700 truncate">
-                                                    {mfaState.manualKey}
-                                                </span>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => {
-                                                        navigator.clipboard.writeText(mfaState.manualKey);
-                                                        setCopiedKey(true);
-                                                        setTimeout(() => setCopiedKey(false), 2000);
-                                                    }}
-                                                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#2D79C7] hover:text-[#1F5EA8] shrink-0 cursor-pointer"
-                                                >
-                                                    {copiedKey ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                                                    <span>{copiedKey ? "Copied" : "Copy Key"}</span>
-                                                </button>
-                                            </div>
-                                        )}
-                                    </div>
-                                )}
-
-                                <form onSubmit={handleMfaSubmit} className="space-y-4">
+                                <form onSubmit={handleOtpSubmit} className="space-y-4">
                                     <div className="space-y-2">
                                         <label className="text-slate-600 text-[11.5px] font-bold uppercase tracking-wider block">
-                                            6-Digit Authenticator Code
+                                            6-Digit Email OTP
                                         </label>
                                         <input
                                             type="text"
                                             inputMode="numeric"
                                             maxLength={6}
                                             autoFocus
-                                            value={mfaCode}
+                                            value={otpCode}
                                             onChange={(e) => {
-                                                setMfaCode(e.target.value.replace(/\D/g, "").slice(0, 6));
-                                                if (mfaError) setMfaError("");
+                                                setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6));
+                                                if (otpError) setOtpError("");
                                             }}
                                             placeholder="000000"
-                                            disabled={mfaLoading}
-                                            className={`w-full text-center tracking-[0.45em] font-mono font-bold text-lg py-3.5 px-4 bg-white/85 border ${mfaError ? "border-rose-400 focus:border-rose-500 focus:ring-rose-500/15" : "border-slate-200/90 focus:border-[#2D79C7] focus:ring-[#2D79C7]/15"} rounded-[14px] text-[#1E1E1E] placeholder-slate-300 focus:outline-none focus:ring-4 transition-all`}
+                                            disabled={otpLoading}
+                                            className={`w-full text-center tracking-[0.45em] font-mono font-bold text-lg py-3.5 px-4 bg-white/85 border ${otpError ? "border-rose-400 focus:border-rose-500 focus:ring-rose-500/15" : "border-slate-200/90 focus:border-[#2D79C7] focus:ring-[#2D79C7]/15"} rounded-[14px] text-[#1E1E1E] placeholder-slate-300 focus:outline-none focus:ring-4 transition-all`}
                                         />
-                                        {mfaError && (
+                                        {otpError && (
                                             <p className="text-rose-500 text-[11px] font-semibold mt-1 flex items-center gap-1">
                                                 <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                                                <span>{mfaError}</span>
+                                                <span>{otpError}</span>
                                             </p>
                                         )}
                                     </div>
 
                                     <button
                                         type="submit"
-                                        disabled={mfaLoading}
+                                        disabled={otpLoading}
                                         className="w-full bg-[#2D79C7] hover:bg-[#1F5EA8] active:scale-[0.99] disabled:bg-[#4B8FD8] text-white font-bold text-[14px] py-3.5 rounded-[14px] flex items-center justify-center gap-2.5 shadow-[0_4px_14px_rgba(45,121,199,0.25)] transition-all cursor-pointer"
                                     >
-                                        {mfaLoading ? (
+                                        {otpLoading ? (
                                             <div className="flex items-center gap-2 text-white">
                                                 <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                                                <span>Verifying...</span>
+                                                <span>Verifying OTP...</span>
                                             </div>
                                         ) : (
                                             <>
@@ -431,23 +408,27 @@ const Login = () => {
                                         )}
                                     </button>
 
-                                    <div className="text-center pt-1 space-y-1.5">
-                                        {!mfaState.mfaSetupRequired && (
-                                            <p className="text-[11px] text-slate-400 font-medium">
-                                                Lost access to your Authenticator app? Ask HR / Global Admin to reset your 2FA.
-                                            </p>
-                                        )}
+                                    <div className="flex items-center justify-between pt-1">
                                         <button
                                             type="button"
                                             onClick={() => {
-                                                setMfaState(null);
-                                                setMfaCode("");
-                                                setMfaError("");
+                                                setOtpState(null);
+                                                setOtpCode("");
+                                                setOtpError("");
                                             }}
                                             className="inline-flex items-center gap-1.5 text-slate-500 hover:text-slate-800 text-[12.5px] font-semibold transition-colors cursor-pointer"
                                         >
                                             <ArrowLeft className="w-3.5 h-3.5" />
                                             <span>Back to sign in</span>
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            onClick={handleResendOtp}
+                                            disabled={resendingOtp}
+                                            className="text-[#2D79C7] hover:text-[#1F5EA8] hover:underline text-[12.5px] font-bold transition-colors cursor-pointer disabled:opacity-60"
+                                        >
+                                            {resendingOtp ? "Sending..." : "Resend OTP"}
                                         </button>
                                     </div>
                                 </form>
@@ -490,33 +471,6 @@ const Login = () => {
                                             <p className="text-rose-500 text-[11px] font-semibold mt-1 flex items-center gap-1">
                                                 <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                                                 <span>{errors.email}</span>
-                                            </p>
-                                        )}
-                                    </div>
-
-                                    {/* Phone Number */}
-                                    <div className="space-y-2">
-                                        <label className="text-slate-600 text-[11.5px] font-bold uppercase tracking-wider block">
-                                            Phone Number
-                                        </label>
-                                        <div className="relative flex items-center group">
-                                            <Phone className="w-4.5 h-4.5 text-slate-400 absolute left-4 z-10 group-focus-within:text-[#2D79C7] transition-colors pointer-events-none" />
-                                            <input
-                                                type="tel"
-                                                value={phoneNumber}
-                                                onChange={(e) => {
-                                                    setPhoneNumber(e.target.value);
-                                                    if (errors.phoneNumber) setErrors(prev => ({ ...prev, phoneNumber: "" }));
-                                                }}
-                                                placeholder="Enter your registered phone number"
-                                                disabled={loading}
-                                                className={`w-full pl-11 pr-4 py-3.5 bg-white/80 backdrop-blur-xs border ${errors.phoneNumber ? "border-rose-400 focus:border-rose-500 focus:ring-rose-500/15" : "border-slate-200/90 hover:border-slate-300 focus:border-[#2D79C7] focus:ring-[#2D79C7]/15"} rounded-[14px] text-[13.5px] text-[#1E1E1E] placeholder-slate-400 focus:outline-none focus:ring-4 transition-all duration-200 shadow-2xs`}
-                                            />
-                                        </div>
-                                        {errors.phoneNumber && (
-                                            <p className="text-rose-500 text-[11px] font-semibold mt-1 flex items-center gap-1">
-                                                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                                                <span>{errors.phoneNumber}</span>
                                             </p>
                                         )}
                                     </div>

@@ -290,16 +290,17 @@ const userScehma = new mongoose.Schema({
         type: String,
         default: ""
     },
-    mfaSecret: {
+    loginOtp: {
         type: String,
         default: "",
         select: false
     },
-    mfaEnabled: {
-        type: Boolean,
-        default: false
+    loginOtpExpires: {
+        type: Date,
+        default: null,
+        select: false
     },
-    lastMfaVerifiedDate: {
+    lastOtpVerifiedDate: {
         type: String,
         default: ""
     },

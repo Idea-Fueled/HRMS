@@ -2,8 +2,8 @@ import express from "express"
 import { 
     getUpcomingBirthdays, 
     loginUser, 
-    verifyMfaLogin,
-    resetUserMfa,
+    verifyLoginOtp,
+    resendLoginOtp,
     logoutUser, 
     registerUser, 
     getCurrentUser,
@@ -27,8 +27,8 @@ const router = express.Router();
 
 router.post("/register", registerUser);
 router.post("/login", loginUser);
-router.post("/verify-mfa", verifyMfaLogin);
-router.post("/reset-mfa/:id", isAuthenticated, resetUserMfa);
+router.post("/verify-login-otp", verifyLoginOtp);
+router.post("/resend-login-otp", resendLoginOtp);
 router.post("/forgot-password", forgotPassword);
 router.get("/verify-reset-token", verifyResetToken);
 router.post("/reset-password", resetPassword);
