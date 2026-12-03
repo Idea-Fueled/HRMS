@@ -156,8 +156,8 @@ const Login = () => {
         if (!phoneNumber.trim()) {
             newErrors.phoneNumber = "Phone number is required.";
             hasErrors = true;
-        } else if (phoneDigits.length < 10) {
-            newErrors.phoneNumber = "Please enter a valid phone number (at least 10 digits).";
+        } else if (phoneDigits.length < 6) {
+            newErrors.phoneNumber = "Please enter a valid registered phone number.";
             hasErrors = true;
         }
 
@@ -352,8 +352,8 @@ const Login = () => {
                                     </h2>
                                     <p className="text-slate-500 text-[12.5px] font-medium mt-1.5 leading-relaxed">
                                         {mfaState.mfaSetupRequired
-                                            ? "Scan this QR code with Google Authenticator or Microsoft Authenticator, then enter the 6-digit code."
-                                            : "Enter the 6-digit code from your Authenticator app. Required once per day."}
+                                            ? "Authenticator not linked yet — scan this QR code in Google/Microsoft Authenticator and enter the 6-digit code."
+                                            : "Enter the 6-digit code from your Authenticator app to sign in."}
                                     </p>
                                 </div>
 
@@ -431,7 +431,12 @@ const Login = () => {
                                         )}
                                     </button>
 
-                                    <div className="text-center pt-1">
+                                    <div className="text-center pt-1 space-y-1.5">
+                                        {!mfaState.mfaSetupRequired && (
+                                            <p className="text-[11px] text-slate-400 font-medium">
+                                                Lost access to your Authenticator app? Ask HR / Global Admin to reset your 2FA.
+                                            </p>
+                                        )}
                                         <button
                                             type="button"
                                             onClick={() => {

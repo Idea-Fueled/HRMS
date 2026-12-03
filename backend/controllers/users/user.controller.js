@@ -353,12 +353,9 @@ export const loginUser = async (req, res) => {
             });
         }
 
-        // Daily MFA check (required on first login of each IST day, or first-time setup)
-        const todayIst = getTodayIstStr();
-        if (user.mfaEnabled && user.lastMfaVerifiedDate === todayIst) {
-            return await completeUserLogin(user, req, res);
-        }
-
+        // Always require Authenticator MFA on every login:
+        // First time (!user.mfaEnabled): show QR code to scan & verify.
+        // Subsequent logins (user.mfaEnabled): require 6-digit Authenticator code.
         const mfaToken = jwt.sign(
             { id: user._id, purpose: "mfa_verify" },
             process.env.JWT_SECRET,
