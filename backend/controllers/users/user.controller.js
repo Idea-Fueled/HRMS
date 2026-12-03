@@ -7,6 +7,8 @@ import ActivityLog from "../../models/logs/activityLog.model.js";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
+import speakeasy from "speakeasy";
+import QRCode from "qrcode";
 import { uploadToCloudinary, deleteFromCloudinary } from "../../services/cloudinary.service.js";
 import { dispatchExternalEmail, sendPasswordResetEmail, sendAccountWelcomeEmail, sendAdminPasswordResetNotification } from "../../services/email.service.js";
 import { emitToUser } from "../../socket/socket.js";
@@ -215,22 +217,109 @@ export const registerUser = async (req, res) => {
     }
 };
 
+const normalizePhoneDigits = (val) => String(val || "").replace(/\D/g, "");
+
+const phonesMatch = (storedPhone, providedPhone) => {
+    const a = normalizePhoneDigits(storedPhone);
+    const b = normalizePhoneDigits(providedPhone);
+    if (!a || !b) return false;
+    if (a === b) return true;
+    if (a.length >= 10 && b.length >= 10) {
+        return a.slice(-10) === b.slice(-10);
+    }
+    return false;
+};
+
+const getTodayIstStr = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+
+const completeUserLogin = async (user, req, res) => {
+    const globalAdminEmails = ["rishabhloomba860@gmail.com", "esha@ideafueled.com", "prashant.kumar@ideafueled.com", "prashant@ideafueled.com", "puneet@ideafueled.com"];
+    if (
+        user.role === "admin" ||
+        user.role === "management" ||
+        (user.email && globalAdminEmails.includes(user.email.toLowerCase()))
+    ) {
+        user.role = "global_admin";
+    }
+
+    const token = jwt.sign(
+        {
+            id: user._id,
+            userId: user._id,
+            email: user.email,
+            role: user.role,
+        },
+        process.env.JWT_SECRET,
+        { expiresIn: "1h" }
+    );
+
+    user.lastLogin = new Date();
+    await user.save();
+
+    const clientIp = (req.headers["x-forwarded-for"] || "")
+        .split(",")[0]
+        .trim() || req.socket?.remoteAddress || req.ip || "";
+    const userAgent = req.headers["user-agent"] || "";
+
+    try {
+        await ActivityLog.create({
+            user: user._id,
+            employeeId: user.employeeId || "N/A",
+            userName: user.fullName || `${user.firstName || ""} ${user.lastName || ""}`.trim() || user.email,
+            userEmail: user.email,
+            userRole: user.role,
+            userDepartment: user.department || "General",
+            actionType: "CUSTOM_ACTION",
+            page: "/login",
+            pageTitle: "User Authentication",
+            action: `User logged in successfully (IP: ${clientIp || "N/A"})`,
+            details: {
+                loginTime: new Date(),
+                ipAddress: clientIp,
+                userAgent: userAgent
+            },
+            ipAddress: clientIp,
+            userAgent: userAgent,
+            timestamp: new Date()
+        });
+    } catch (logErr) {
+        console.warn("Failed to record login activity log:", logErr.message);
+    }
+
+    user.password = undefined;
+    user.mfaSecret = undefined;
+
+    const isProduction = process.env.NODE_ENV === "production";
+    res.cookie("token", token, {
+        httpOnly: true,
+        secure: isProduction,
+        sameSite: isProduction ? "none" : "lax",
+    });
+
+    return res.status(200).json({
+        success: true,
+        message: "Login successful.",
+        token,
+        user: resolveUserPermissions(user),
+    });
+};
+
 export const loginUser = async (req, res) => {
     try {
-        const { email, password } = req.body;
+        const { email, phoneNumber, password } = req.body;
 
-        // Validation
-        if (!email || !password) {
+        // Validation: all 3 fields (Email, Phone Number, Password) are mandatory
+        if (!email || !phoneNumber || !password) {
             return res.status(400).json({
                 success: false,
-                message: "Email and Password are required.",
+                message: "Email, Phone Number, and Password are all required.",
             });
         }
 
         // Find User
         const user = await User.findOne({
-            email: email.toLowerCase(),
-        }).select("+password")
+            email: email.toLowerCase().trim(),
+        }).select("+password +mfaSecret")
           .populate("managerId", "fullName firstName lastName email designation department profilePicture employeeId")
           .populate("dottedManagerId", "fullName firstName lastName email designation department profilePicture employeeId");
 
@@ -242,11 +331,7 @@ export const loginUser = async (req, res) => {
         }
 
         // Compare Password
-        const isPasswordCorrect = await bcrypt.compare(
-            password,
-            user.password
-        );
-
+        const isPasswordCorrect = await bcrypt.compare(password, user.password);
         if (!isPasswordCorrect) {
             return res.status(401).json({
                 success: false,
@@ -254,81 +339,70 @@ export const loginUser = async (req, res) => {
             });
         }
 
-        // Auto-upgrade admin/management role and global admin emails to 'global_admin'
-        const globalAdminEmails = ["rishabhloomba860@gmail.com", "esha@ideafueled.com", "prashant.kumar@ideafueled.com", "prashant@ideafueled.com", "puneet@ideafueled.com"];
-        if (
-            user.role === "admin" ||
-            user.role === "management" ||
-            (user.email && globalAdminEmails.includes(user.email.toLowerCase()))
-        ) {
-            user.role = "global_admin";
+        // Verify Phone Number
+        if (!user.phoneNumber) {
+            return res.status(401).json({
+                success: false,
+                message: "Phone number is not registered on your profile. Please contact HR/Admin.",
+            });
+        }
+        if (!phonesMatch(user.phoneNumber, phoneNumber)) {
+            return res.status(401).json({
+                success: false,
+                message: "Invalid credentials. Phone number does not match our records.",
+            });
         }
 
-        // Generate JWT (Strict 1 hour expiration)
-        const token = jwt.sign(
-            {
-                id: user._id,
-                userId: user._id,
-                email: user.email,
-                role: user.role,
-            },
+        // Daily MFA check (required on first login of each IST day, or first-time setup)
+        const todayIst = getTodayIstStr();
+        if (user.mfaEnabled && user.lastMfaVerifiedDate === todayIst) {
+            return await completeUserLogin(user, req, res);
+        }
+
+        const mfaToken = jwt.sign(
+            { id: user._id, purpose: "mfa_verify" },
             process.env.JWT_SECRET,
-            {
-                expiresIn: "1h",
-            }
+            { expiresIn: "10m" }
         );
 
-        // Update Last Login
-        user.lastLogin = new Date();
-        await user.save();
-
-        // Record Login Activity in System Logs with Client IP
-        const clientIp = (req.headers["x-forwarded-for"] || "")
-            .split(",")[0]
-            .trim() || req.socket?.remoteAddress || req.ip || "";
-        const userAgent = req.headers["user-agent"] || "";
-
-        try {
-            await ActivityLog.create({
-                user: user._id,
-                employeeId: user.employeeId || "N/A",
-                userName: user.fullName || `${user.firstName || ""} ${user.lastName || ""}`.trim() || user.email,
-                userEmail: user.email,
-                userRole: user.role,
-                userDepartment: user.department || "General",
-                actionType: "CUSTOM_ACTION",
-                page: "/login",
-                pageTitle: "User Authentication",
-                action: `User logged in successfully (IP: ${clientIp || "N/A"})`,
-                details: {
-                    loginTime: new Date(),
-                    ipAddress: clientIp,
-                    userAgent: userAgent
-                },
-                ipAddress: clientIp,
-                userAgent: userAgent,
-                timestamp: new Date()
+        if (!user.mfaEnabled) {
+            let secretBase32 = user.mfaSecret;
+            let otpauthUrl = "";
+            if (!secretBase32) {
+                const secret = speakeasy.generateSecret({
+                    name: `HRMS (${user.email})`,
+                    issuer: "HRMS"
+                });
+                secretBase32 = secret.base32;
+                otpauthUrl = secret.otpauth_url;
+                user.mfaSecret = secretBase32;
+                await user.save();
+            } else {
+                otpauthUrl = speakeasy.otpauthURL({
+                    secret: secretBase32,
+                    label: `HRMS (${user.email})`,
+                    issuer: "HRMS",
+                    encoding: "base32"
+                });
+            }
+            const qrCodeDataUrl = await QRCode.toDataURL(otpauthUrl);
+            return res.status(200).json({
+                success: true,
+                mfaRequired: true,
+                mfaSetupRequired: true,
+                mfaToken,
+                qrCodeDataUrl,
+                manualKey: secretBase32,
+                message: "Scan the QR code in your Authenticator app and enter the 6-digit code."
             });
-        } catch (logErr) {
-            console.warn("Failed to record login activity log:", logErr.message);
         }
-
-        // Remove Password
-        user.password = undefined;
-
-        // Set Session Cookie — expires automatically when browser/session closes
-        const isProduction = process.env.NODE_ENV === "production";
-        res.cookie("token", token, {
-            httpOnly: true,
-            secure: isProduction,
-            sameSite: isProduction ? "none" : "lax",
-        });
 
         return res.status(200).json({
             success: true,
-            message: "Login successful.",
-            token,
-            user: resolveUserPermissions(user),
+            mfaRequired: true,
+            mfaSetupRequired: false,
+            mfaToken,
+            message: "Enter the 6-digit code from your Authenticator app."
         });
     } catch (error) {
         console.error("Login User Error:", error);
@@ -337,6 +411,102 @@ export const loginUser = async (req, res) => {
             success: false,
             message: error.message,
         });
+    }
+};
+
+export const verifyMfaLogin = async (req, res) => {
+    try {
+        const { mfaToken, code } = req.body;
+        if (!mfaToken || !code) {
+            return res.status(400).json({
+                success: false,
+                message: "Verification token and 6-digit Authenticator code are required.",
+            });
+        }
+
+        let decoded;
+        try {
+            decoded = jwt.verify(mfaToken, process.env.JWT_SECRET);
+        } catch {
+            return res.status(401).json({
+                success: false,
+                message: "Verification session expired. Please sign in again.",
+            });
+        }
+
+        if (!decoded || decoded.purpose !== "mfa_verify" || !decoded.id) {
+            return res.status(401).json({
+                success: false,
+                message: "Invalid verification session.",
+            });
+        }
+
+        const user = await User.findById(decoded.id)
+            .select("+mfaSecret")
+            .populate("managerId", "fullName firstName lastName email designation department profilePicture employeeId")
+            .populate("dottedManagerId", "fullName firstName lastName email designation department profilePicture employeeId");
+
+        if (!user || !user.mfaSecret) {
+            return res.status(404).json({
+                success: false,
+                message: "Authenticator setup not found. Please sign in again.",
+            });
+        }
+
+        const cleanCode = String(code).replace(/\s+/g, "");
+        const verified = speakeasy.totp.verify({
+            secret: user.mfaSecret,
+            encoding: "base32",
+            token: cleanCode,
+            window: 1,
+        });
+
+        if (!verified) {
+            return res.status(401).json({
+                success: false,
+                message: "Invalid Authenticator code. Please check your app and try again.",
+            });
+        }
+
+        user.mfaEnabled = true;
+        user.lastMfaVerifiedDate = getTodayIstStr();
+        return await completeUserLogin(user, req, res);
+    } catch (error) {
+        console.error("Verify MFA Error:", error);
+        return res.status(500).json({
+            success: false,
+            message: error.message,
+        });
+    }
+};
+
+export const resetUserMfa = async (req, res) => {
+    try {
+        const callerRole = (req.user?.role || "").toLowerCase();
+        if (!["global_admin", "admin", "hr", "management"].includes(callerRole)) {
+            return res.status(403).json({
+                success: false,
+                message: "Unauthorized: Only HR or Global Admins can reset Authenticator 2FA.",
+            });
+        }
+
+        const targetUser = await User.findById(req.params.id);
+        if (!targetUser) {
+            return res.status(404).json({ success: false, message: "Employee not found." });
+        }
+
+        targetUser.mfaSecret = "";
+        targetUser.mfaEnabled = false;
+        targetUser.lastMfaVerifiedDate = "";
+        await targetUser.save();
+
+        return res.status(200).json({
+            success: true,
+            message: `Authenticator 2FA reset for ${targetUser.fullName || targetUser.email}. They can scan a new QR code on next login.`,
+        });
+    } catch (error) {
+        console.error("Reset MFA Error:", error);
+        return res.status(500).json({ success: false, message: error.message });
     }
 };
 

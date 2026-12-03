@@ -290,6 +290,19 @@ const userScehma = new mongoose.Schema({
         type: String,
         default: ""
     },
+    mfaSecret: {
+        type: String,
+        default: "",
+        select: false
+    },
+    mfaEnabled: {
+        type: Boolean,
+        default: false
+    },
+    lastMfaVerifiedDate: {
+        type: String,
+        default: ""
+    },
 
     // status
     status: {

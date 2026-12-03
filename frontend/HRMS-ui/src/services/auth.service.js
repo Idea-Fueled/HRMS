@@ -1,7 +1,11 @@
 import API from "./api";
 
-export const loginUser = async (email, password) => {
-    return API.post("/users/login", { email, password });
+export const loginUser = async (email, phoneNumber, password) => {
+    return API.post("/users/login", { email, phoneNumber, password });
+};
+
+export const verifyMfaCode = async (mfaToken, code) => {
+    return API.post("/users/verify-mfa", { mfaToken, code });
 };
 
 export const logoutUser = async () => {

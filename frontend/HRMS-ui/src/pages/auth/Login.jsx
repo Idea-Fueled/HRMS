@@ -3,16 +3,25 @@ import { useNavigate, Navigate } from "react-router-dom";
 import { loginUser, getCurrentUser, forgotPasswordRequest } from "../../services/auth.service";
 import { useAuth } from "../../context/AuthContext";
 import ideaFueledLogo from "../../assets/IF-black.png";
-import { Mail, Lock, AlertCircle, ArrowRight, Eye, EyeOff, KeyRound, CheckCircle2, ArrowLeft } from "lucide-react";
+import { Mail, Phone, Lock, AlertCircle, ArrowRight, Eye, EyeOff, KeyRound, CheckCircle2, ArrowLeft, ShieldCheck, Copy, Check } from "lucide-react";
 import { toast } from "sonner";
 import { unlockAudio } from "../../utils/audioChime";
+import { verifyMfaCode } from "../../services/auth.service";
 
 const Login = () => {
     const [email, setEmail] = useState("");
+    const [phoneNumber, setPhoneNumber] = useState("");
     const [password, setPassword] = useState("");
     const [showPassword, setShowPassword] = useState(false);
-    const [errors, setErrors] = useState({ email: "", password: "" });
+    const [errors, setErrors] = useState({ email: "", phoneNumber: "", password: "" });
     const [loading, setLoading] = useState(false);
+
+    // Authenticator 2FA states
+    const [mfaState, setMfaState] = useState(null); // { mfaToken, mfaSetupRequired, qrCodeDataUrl, manualKey }
+    const [mfaCode, setMfaCode] = useState("");
+    const [mfaError, setMfaError] = useState("");
+    const [mfaLoading, setMfaLoading] = useState(false);
+    const [copiedKey, setCopiedKey] = useState(false);
 
     // Forgot password states
     const [isForgotOpen, setIsForgotOpen] = useState(false);
@@ -61,17 +70,94 @@ const Login = () => {
         }
     };
 
+    const finalizeLogin = async (data) => {
+        unlockAudio();
+
+        const token = data.token;
+        if (token) {
+            try {
+                sessionStorage.setItem("token", token);
+                localStorage.removeItem("token");
+            } catch (e) {
+                console.warn("Could not save token:", e);
+            }
+        }
+
+        const loggedInUser = data.user;
+        if (loggedInUser) {
+            try {
+                const now = Date.now().toString();
+                sessionStorage.setItem("user", JSON.stringify(loggedInUser));
+                sessionStorage.setItem("loginTime", now);
+                localStorage.setItem("loginTime", now);
+                localStorage.removeItem("user");
+            } catch (e) {
+                console.warn("Could not save user:", e);
+            }
+            setUser(loggedInUser);
+            toast.success("Login successful. Redirecting...");
+            navigate("/dashboard", { replace: true });
+        } else {
+            const profileRes = await getCurrentUser();
+            if (profileRes.data && profileRes.data.success) {
+                const fetchedUser = profileRes.data.user;
+                const now = Date.now().toString();
+                sessionStorage.setItem("user", JSON.stringify(fetchedUser));
+                sessionStorage.setItem("loginTime", now);
+                localStorage.setItem("loginTime", now);
+                localStorage.removeItem("user");
+                setUser(fetchedUser);
+                toast.success("Login successful. Redirecting...");
+                navigate("/dashboard", { replace: true });
+            } else {
+                toast.error("Failed to retrieve user profile after login.");
+            }
+        }
+    };
+
+    const handleMfaSubmit = async (e) => {
+        e.preventDefault();
+        setMfaError("");
+        const cleanCode = mfaCode.replace(/\s+/g, "");
+        if (!/^\d{6}$/.test(cleanCode)) {
+            setMfaError("Please enter a valid 6-digit Authenticator code.");
+            return;
+        }
+        try {
+            setMfaLoading(true);
+            const res = await verifyMfaCode(mfaState.mfaToken, cleanCode);
+            if (res.data?.success) {
+                await finalizeLogin(res.data);
+            } else {
+                setMfaError(res.data?.message || "Invalid Authenticator code.");
+            }
+        } catch (err) {
+            setMfaError(err.response?.data?.message || "Invalid Authenticator code. Please try again.");
+        } finally {
+            setMfaLoading(false);
+        }
+    };
+
     const handleSubmit = async (e) => {
         e.preventDefault();
 
         let hasErrors = false;
-        const newErrors = { email: "", password: "" };
+        const newErrors = { email: "", phoneNumber: "", password: "" };
 
         if (!email.trim()) {
             newErrors.email = "Email address is required.";
             hasErrors = true;
         } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
             newErrors.email = "Please enter a valid email address.";
+            hasErrors = true;
+        }
+
+        const phoneDigits = phoneNumber.replace(/\D/g, "");
+        if (!phoneNumber.trim()) {
+            newErrors.phoneNumber = "Phone number is required.";
+            hasErrors = true;
+        } else if (phoneDigits.length < 10) {
+            newErrors.phoneNumber = "Please enter a valid phone number (at least 10 digits).";
             hasErrors = true;
         }
 
@@ -86,61 +172,29 @@ const Login = () => {
         try {
             setLoading(true);
 
-            const response = await loginUser(email.trim(), password);
+            const response = await loginUser(email.trim(), phoneNumber.trim(), password);
 
             if (response.data && response.data.success) {
-                // Unlock browser audio context on this user click
-                unlockAudio();
-
-                const token = response.data.token;
-                if (token) {
-                    try {
-                        sessionStorage.setItem("token", token);
-                        localStorage.removeItem("token");
-                    } catch (e) {
-                        console.warn("Could not save token:", e);
-                    }
+                if (response.data.mfaRequired) {
+                    setMfaState({
+                        mfaToken: response.data.mfaToken,
+                        mfaSetupRequired: Boolean(response.data.mfaSetupRequired),
+                        qrCodeDataUrl: response.data.qrCodeDataUrl || "",
+                        manualKey: response.data.manualKey || "",
+                    });
+                    setMfaCode("");
+                    setMfaError("");
+                    toast.info(response.data.message || "Enter your 6-digit Authenticator code.");
+                    return;
                 }
-
-                // If user object returned by loginUser, sync immediately without extra roundtrip
-                const loggedInUser = response.data.user;
-                if (loggedInUser) {
-                    try {
-                        const now = Date.now().toString();
-                        sessionStorage.setItem("user", JSON.stringify(loggedInUser));
-                        sessionStorage.setItem("loginTime", now);
-                        localStorage.setItem("loginTime", now);
-                        localStorage.removeItem("user");
-                    } catch (e) {
-                        console.warn("Could not save user:", e);
-                    }
-                    setUser(loggedInUser);
-                    toast.success("Login successful. Redirecting...");
-                    navigate("/dashboard", { replace: true });
-                } else {
-                    // Fallback to fetch profile
-                    const profileRes = await getCurrentUser();
-                    if (profileRes.data && profileRes.data.success) {
-                        const fetchedUser = profileRes.data.user;
-                        const now = Date.now().toString();
-                        sessionStorage.setItem("user", JSON.stringify(fetchedUser));
-                        sessionStorage.setItem("loginTime", now);
-                        localStorage.setItem("loginTime", now);
-                        localStorage.removeItem("user");
-                        setUser(fetchedUser);
-                        toast.success("Login successful. Redirecting...");
-                        navigate("/dashboard", { replace: true });
-                    } else {
-                        toast.error("Failed to retrieve user profile after login.");
-                    }
-                }
+                await finalizeLogin(response.data);
             } else {
-                toast.error(response.data?.message || "Invalid email or password.");
+                toast.error(response.data?.message || "Invalid credentials.");
             }
         } catch (err) {
             console.error("Login error:", err);
             if (err.response) {
-                toast.error(err.response.data?.message || "Invalid email or password.");
+                toast.error(err.response.data?.message || "Invalid credentials.");
             } else {
                 toast.error("Unable to connect to server. Please try again.");
             }
@@ -286,6 +340,113 @@ const Login = () => {
                                     </>
                                 )}
                             </div>
+                        ) : mfaState ? (
+                            /* AUTHENTICATOR 2FA VERIFICATION VIEW */
+                            <div className="space-y-5 animate-fadeIn">
+                                <div className="text-center mb-4">
+                                    <div className="w-12 h-12 rounded-2xl bg-[#2D79C7]/10 border border-[#2D79C7]/20 flex items-center justify-center mx-auto text-[#2D79C7] mb-3">
+                                        <ShieldCheck className="w-6 h-6" />
+                                    </div>
+                                    <h2 className="text-[#1E1E1E] text-2xl font-bold tracking-tight">
+                                        {mfaState.mfaSetupRequired ? "Setup Authenticator 2FA" : "Two-Factor Verification"}
+                                    </h2>
+                                    <p className="text-slate-500 text-[12.5px] font-medium mt-1.5 leading-relaxed">
+                                        {mfaState.mfaSetupRequired
+                                            ? "Scan this QR code with Google Authenticator or Microsoft Authenticator, then enter the 6-digit code."
+                                            : "Enter the 6-digit code from your Authenticator app. Required once per day."}
+                                    </p>
+                                </div>
+
+                                {mfaState.mfaSetupRequired && mfaState.qrCodeDataUrl && (
+                                    <div className="bg-white/90 border border-slate-200 rounded-2xl p-4 flex flex-col items-center gap-3">
+                                        <img
+                                            src={mfaState.qrCodeDataUrl}
+                                            alt="Authenticator QR Code"
+                                            className="w-40 h-40 rounded-lg border border-slate-100"
+                                        />
+                                        {mfaState.manualKey && (
+                                            <div className="w-full flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+                                                <span className="text-[11px] font-mono text-slate-700 truncate">
+                                                    {mfaState.manualKey}
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        navigator.clipboard.writeText(mfaState.manualKey);
+                                                        setCopiedKey(true);
+                                                        setTimeout(() => setCopiedKey(false), 2000);
+                                                    }}
+                                                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#2D79C7] hover:text-[#1F5EA8] shrink-0 cursor-pointer"
+                                                >
+                                                    {copiedKey ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                                                    <span>{copiedKey ? "Copied" : "Copy Key"}</span>
+                                                </button>
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+
+                                <form onSubmit={handleMfaSubmit} className="space-y-4">
+                                    <div className="space-y-2">
+                                        <label className="text-slate-600 text-[11.5px] font-bold uppercase tracking-wider block">
+                                            6-Digit Authenticator Code
+                                        </label>
+                                        <input
+                                            type="text"
+                                            inputMode="numeric"
+                                            maxLength={6}
+                                            autoFocus
+                                            value={mfaCode}
+                                            onChange={(e) => {
+                                                setMfaCode(e.target.value.replace(/\D/g, "").slice(0, 6));
+                                                if (mfaError) setMfaError("");
+                                            }}
+                                            placeholder="000000"
+                                            disabled={mfaLoading}
+                                            className={`w-full text-center tracking-[0.45em] font-mono font-bold text-lg py-3.5 px-4 bg-white/85 border ${mfaError ? "border-rose-400 focus:border-rose-500 focus:ring-rose-500/15" : "border-slate-200/90 focus:border-[#2D79C7] focus:ring-[#2D79C7]/15"} rounded-[14px] text-[#1E1E1E] placeholder-slate-300 focus:outline-none focus:ring-4 transition-all`}
+                                        />
+                                        {mfaError && (
+                                            <p className="text-rose-500 text-[11px] font-semibold mt-1 flex items-center gap-1">
+                                                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                                <span>{mfaError}</span>
+                                            </p>
+                                        )}
+                                    </div>
+
+                                    <button
+                                        type="submit"
+                                        disabled={mfaLoading}
+                                        className="w-full bg-[#2D79C7] hover:bg-[#1F5EA8] active:scale-[0.99] disabled:bg-[#4B8FD8] text-white font-bold text-[14px] py-3.5 rounded-[14px] flex items-center justify-center gap-2.5 shadow-[0_4px_14px_rgba(45,121,199,0.25)] transition-all cursor-pointer"
+                                    >
+                                        {mfaLoading ? (
+                                            <div className="flex items-center gap-2 text-white">
+                                                <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                                                <span>Verifying...</span>
+                                            </div>
+                                        ) : (
+                                            <>
+                                                <span>Verify & Sign In</span>
+                                                <ArrowRight className="w-4 h-4 stroke-[2.5]" />
+                                            </>
+                                        )}
+                                    </button>
+
+                                    <div className="text-center pt-1">
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setMfaState(null);
+                                                setMfaCode("");
+                                                setMfaError("");
+                                            }}
+                                            className="inline-flex items-center gap-1.5 text-slate-500 hover:text-slate-800 text-[12.5px] font-semibold transition-colors cursor-pointer"
+                                        >
+                                            <ArrowLeft className="w-3.5 h-3.5" />
+                                            <span>Back to sign in</span>
+                                        </button>
+                                    </div>
+                                </form>
+                            </div>
                         ) : (
                             /* STANDARD LOGIN VIEW */
                             <>
@@ -324,6 +485,33 @@ const Login = () => {
                                             <p className="text-rose-500 text-[11px] font-semibold mt-1 flex items-center gap-1">
                                                 <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                                                 <span>{errors.email}</span>
+                                            </p>
+                                        )}
+                                    </div>
+
+                                    {/* Phone Number */}
+                                    <div className="space-y-2">
+                                        <label className="text-slate-600 text-[11.5px] font-bold uppercase tracking-wider block">
+                                            Phone Number
+                                        </label>
+                                        <div className="relative flex items-center group">
+                                            <Phone className="w-4.5 h-4.5 text-slate-400 absolute left-4 z-10 group-focus-within:text-[#2D79C7] transition-colors pointer-events-none" />
+                                            <input
+                                                type="tel"
+                                                value={phoneNumber}
+                                                onChange={(e) => {
+                                                    setPhoneNumber(e.target.value);
+                                                    if (errors.phoneNumber) setErrors(prev => ({ ...prev, phoneNumber: "" }));
+                                                }}
+                                                placeholder="Enter your registered phone number"
+                                                disabled={loading}
+                                                className={`w-full pl-11 pr-4 py-3.5 bg-white/80 backdrop-blur-xs border ${errors.phoneNumber ? "border-rose-400 focus:border-rose-500 focus:ring-rose-500/15" : "border-slate-200/90 hover:border-slate-300 focus:border-[#2D79C7] focus:ring-[#2D79C7]/15"} rounded-[14px] text-[13.5px] text-[#1E1E1E] placeholder-slate-400 focus:outline-none focus:ring-4 transition-all duration-200 shadow-2xs`}
+                                            />
+                                        </div>
+                                        {errors.phoneNumber && (
+                                            <p className="text-rose-500 text-[11px] font-semibold mt-1 flex items-center gap-1">
+                                                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                                <span>{errors.phoneNumber}</span>
                                             </p>
                                         )}
                                     </div>
