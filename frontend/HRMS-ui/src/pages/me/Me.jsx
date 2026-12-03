@@ -2651,7 +2651,6 @@ const ApplyLeaveModal = ({ isOpen, onClose, onSubmitSuccess, initialLeaveType = 
             const todayUtcMid = Date.UTC(ty, tm - 1, td);
             const startUtcMid = Date.UTC(sy, sm - 1, sd);
             const advanceDays = Math.round((startUtcMid - todayUtcMid) / (1000 * 60 * 60 * 24));
-            const isSecondHalfToday = !isPartial && isHalfDay && halfDaySession === "second_half" && advanceDays === 0;
 
             if (advanceDays < 0) {
                 toast.error("You cannot apply for leave on a past date. Only Global Admins can apply leaves for past dates.");
@@ -2661,45 +2660,9 @@ const ApplyLeaveModal = ({ isOpen, onClose, onSubmitSuccess, initialLeaveType = 
                 toast.error("Earned Leave must be applied at least 7 days in advance.");
                 return;
             }
-            if (leaveType === "casual_leave" && !isSecondHalfToday && advanceDays < 2) {
-                toast.error("Casual Leave must be applied at least 2 days in advance (only Second Half Casual Leave can be applied on the same day).");
+            if (leaveType === "casual_leave" && advanceDays < 2) {
+                toast.error("Casual Leave must be applied at least 2 days in advance.");
                 return;
-            }
-            if ((leaveType === "partial_leave" || (leaveType === "sick_leave" && !isSecondHalfToday)) && advanceDays === 0) {
-                const userShift = user?.assignedShift || user?.shift;
-                const isFlexShift = Boolean(
-                    userShift && (
-                        (userShift.code && userShift.code.toUpperCase().includes("FLEX")) ||
-                        (userShift.name && userShift.name.toLowerCase().includes("flex")) ||
-                        userShift.startTime === "Anytime"
-                    )
-                );
-                if (!isFlexShift) {
-                    const startStrTime = String(userShift?.startTime || "08:30 AM").trim().toUpperCase();
-                    const m = startStrTime.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
-                    let shiftStartMins = 510;
-                    if (m) {
-                        let hh = parseInt(m[1], 10);
-                        const mm = parseInt(m[2], 10);
-                        const mer = m[3];
-                        if (mer === "PM" && hh < 12) hh += 12;
-                        if (mer === "AM" && hh === 12) hh = 0;
-                        shiftStartMins = (hh * 60 + mm) % 1440;
-                    }
-                    const shiftStartUtcMs = Date.UTC(ty, tm - 1, td, 0, 0, 0) - (5.5 * 3600 * 1000) + (shiftStartMins * 60 * 1000);
-                    const isPartialToday = leaveType === "partial_leave";
-                    const cutoffMs = isPartialToday ? shiftStartUtcMs - (60 * 60 * 1000) : shiftStartUtcMs;
-                    const isPastCutoff = isPartialToday ? Date.now() > cutoffMs : Date.now() >= cutoffMs;
-                    if (isPastCutoff) {
-                        const shiftLabel = userShift?.startTime || "08:30 AM";
-                        toast.error(
-                            isPartialToday
-                                ? `Partial Leave for today must be applied at least 1 hour before your shift starts (${shiftLabel}).`
-                                : `Sick Leave (Full Day / First Half) for today can only be applied before your shift starts (${shiftLabel}). You can still apply for Second Half Sick Leave.`
-                        );
-                        return;
-                    }
-                }
             }
         }
 
