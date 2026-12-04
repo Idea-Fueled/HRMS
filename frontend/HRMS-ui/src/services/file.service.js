@@ -62,3 +62,19 @@ export const updateFile = async (id, data) => {
 export const deleteFile = async (id) => {
     return API.delete(`/files/${id}`);
 };
+
+export const getTodayNewFilesCount = async () => {
+    return API.get("/files/today-count");
+};
+
+export const getTrashedFiles = async () => {
+    return API.get("/files/trash");
+};
+
+export const restoreFile = async (id) => {
+    return API.post(`/files/${id}/restore`);
+};
+
+export const permanentDeleteFile = async (id) => {
+    return API.delete(`/files/${id}/permanent`);
+};

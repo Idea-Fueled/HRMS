@@ -10,6 +10,10 @@ import {
     deleteFolder,
     updateFile,
     deleteFile,
+    getTrashedFiles,
+    restoreFile,
+    permanentDeleteFile,
+    getTodayNewFilesCount,
     getStorageStats,
     shareFile,
     createDocument,
@@ -48,6 +52,10 @@ router.post("/create-document", createDocument);
 router.put("/:id/content", updateDocumentContent);
 router.post("/:id/share", shareFile);
 router.get("/employees", getShareableEmployees);
+router.get("/today-count", getTodayNewFilesCount);
+router.get("/trash", getTrashedFiles);
+router.post("/:id/restore", restoreFile);
+router.delete("/:id/permanent", permanentDeleteFile);
 router.get("/", getFiles);
 router.get("/folders", getFolders);
 router.post("/folders", createFolder);

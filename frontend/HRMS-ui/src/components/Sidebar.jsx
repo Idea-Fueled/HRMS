@@ -4,6 +4,7 @@ import { X } from "lucide-react";
 import ideaFueledLogo from "../assets/idea_fueled_logo.png";
 import { useAuth } from "../context/AuthContext";
 import { fetchUnreadEmailCount } from "../services/email.service";
+import { getTodayNewFilesCount } from "../services/file.service";
 import { getTeamLeaves } from "../services/team.service";
 
 /* ─────────────────────────────────────────────
@@ -252,6 +253,28 @@ const Sidebar = ({ onClose }) => {
     const currentPath = location.pathname;
     const [unreadCount, setUnreadCount] = useState(0);
     const [pendingLeavesCount, setPendingLeavesCount] = useState(0);
+    const [newFilesCount, setNewFilesCount] = useState(0);
+
+    useEffect(() => {
+        if (!user) return;
+        const fetchNewFiles = async () => {
+            try {
+                const res = await getTodayNewFilesCount();
+                if (res.data?.success) {
+                    setNewFilesCount(Number(res.data.count) || 0);
+                }
+            } catch {
+                // Silently ignore
+            }
+        };
+        fetchNewFiles();
+        const timer = setInterval(fetchNewFiles, 30000);
+        window.addEventListener("hrms:file_manager_updated", fetchNewFiles);
+        return () => {
+            clearInterval(timer);
+            window.removeEventListener("hrms:file_manager_updated", fetchNewFiles);
+        };
+    }, [user, currentPath]);
 
     useEffect(() => {
         if (!user) return;
@@ -473,6 +496,22 @@ const Sidebar = ({ onClose }) => {
                                                         }`}
                                                     >
                                                         {pendingLeavesCount}
+                                                    </span>
+                                                )}
+                                                {(item.permissionKey === "fileManager" || item.to === "/file-manager") && newFilesCount > 0 && (
+                                                    <span
+                                                        style={
+                                                            newFilesCount > 9
+                                                                ? { minWidth: "22px", height: "22px", borderRadius: "9999px", padding: "0 6px" }
+                                                                : { width: "22px", height: "22px", minWidth: "22px", maxWidth: "22px", minHeight: "22px", maxHeight: "22px", borderRadius: "9999px", padding: 0 }
+                                                        }
+                                                        className={`flex items-center justify-center text-[11px] font-extrabold tabular-nums leading-none shrink-0 select-none shadow-xs ${
+                                                            isActive
+                                                                ? "bg-[#1F5EA8] text-white"
+                                                                : "bg-emerald-400 text-slate-900"
+                                                        }`}
+                                                    >
+                                                        {newFilesCount}
                                                     </span>
                                                 )}
                                                 {hasSubItems && (

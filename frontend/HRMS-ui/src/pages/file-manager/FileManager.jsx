@@ -3,7 +3,7 @@ import {
     Folder, FolderPlus, UploadCloud, File, FileText, Image as ImageIcon, Video, Music,
     Archive, Download, Link2, Trash2, Eye, Search,
     X, HardDrive, RefreshCw, Loader2, ExternalLink, AlertTriangle, FileSpreadsheet,
-    ChevronRight, ArrowLeft, Home, MoreVertical, Share2, Users, Plus, Edit3, Sparkles
+    ChevronRight, ArrowLeft, Home, MoreVertical, Share2, Users, Plus, Edit3, Sparkles, RotateCcw
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "../../context/AuthContext";
@@ -18,7 +18,10 @@ import {
     getStorageStats,
     uploadFiles,
     updateFile,
-    deleteFile
+    deleteFile,
+    getTrashedFiles,
+    restoreFile,
+    permanentDeleteFile
 } from "../../services/file.service";
 
 import ShareFileModal from "./ShareFileModal";
@@ -74,9 +77,14 @@ const getFileIcon = (file) => {
     return <File className="w-5 h-5 text-slate-500" />;
 };
 
+const CARD_3D = "bg-white rounded-[20px] shadow-[0_10px_28px_-10px_rgba(15,23,42,0.09),0_4px_12px_-4px_rgba(15,23,42,0.04)]";
+const CARD_3D_STAT = "bg-white p-4.5 rounded-[18px] shadow-[0_10px_28px_-10px_rgba(15,23,42,0.09),0_4px_12px_-4px_rgba(15,23,42,0.04)] hover:-translate-y-0.5 hover:shadow-[0_16px_34px_-12px_rgba(15,23,42,0.13),0_6px_16px_-6px_rgba(15,23,42,0.06)] transition-all duration-200";
+const CARD_3D_ITEM = "bg-white rounded-[16px] shadow-[0_8px_22px_-8px_rgba(15,23,42,0.08),0_3px_10px_-3px_rgba(15,23,42,0.04)] hover:-translate-y-0.5 hover:shadow-[0_16px_32px_-10px_rgba(45,121,199,0.16),0_6px_14px_-4px_rgba(15,23,42,0.06)] transition-all duration-200";
+
 const FileManager = () => {
     const { user } = useAuth();
     const currentUserId = user?._id || user?.id;
+    const isGlobalAdmin = ["global_admin", "admin", "management"].includes((user?.role || "").toLowerCase());
 
     // Current directory state (null = Home / Root)
     const [currentFolder, setCurrentFolder] = useState(null);
@@ -132,6 +140,17 @@ const FileManager = () => {
             setLoading(true);
             const parentId = currentFolder?._id || null;
 
+            if (fileFilter === "trash" && isGlobalAdmin) {
+                const [trashRes, statsRes] = await Promise.all([
+                    getTrashedFiles(),
+                    getStorageStats()
+                ]);
+                setFolders([]);
+                setFiles(trashRes.data?.success ? (trashRes.data.files || []) : []);
+                if (statsRes.data?.success) setStats(statsRes.data.stats || null);
+                return;
+            }
+
             const [foldersRes, filesRes, statsRes] = await Promise.all([
                 getFolders(parentId),
                 getFiles({
@@ -166,7 +185,7 @@ const FileManager = () => {
         } finally {
             setLoading(false);
         }
-    }, [currentFolder, selectedCategory, searchQuery, fileFilter]);
+    }, [currentFolder, selectedCategory, searchQuery, fileFilter, isGlobalAdmin]);
 
     useEffect(() => {
         fetchData();
@@ -240,16 +259,20 @@ const FileManager = () => {
         document.body.removeChild(link);
     };
 
-    // Handle File Delete
+    // Handle File Delete (soft-delete to Trash, or permanent delete when inside Trash tab)
     const handleDeleteConfirm = async () => {
         if (!deleteTargetFile) return;
         setDeleting(true);
         try {
-            const res = await deleteFile(deleteTargetFile._id);
+            const isPermanent = fileFilter === "trash";
+            const res = isPermanent
+                ? await permanentDeleteFile(deleteTargetFile._id)
+                : await deleteFile(deleteTargetFile._id);
             if (res.data?.success) {
-                toast.success("File deleted successfully.");
+                toast.success(res.data.message || (isPermanent ? "File permanently deleted." : "File moved to Trash."));
                 setFiles((prev) => prev.filter((f) => f._id !== deleteTargetFile._id));
                 setDeleteTargetFile(null);
+                window.dispatchEvent(new Event("hrms:file_manager_updated"));
                 fetchData();
             } else {
                 toast.error(res.data?.message || "Failed to delete file.");
@@ -259,6 +282,22 @@ const FileManager = () => {
             toast.error(err.response?.data?.message || "Failed to delete file.");
         } finally {
             setDeleting(false);
+        }
+    };
+
+    const handleRestoreFile = async (file) => {
+        try {
+            const res = await restoreFile(file._id);
+            if (res.data?.success) {
+                toast.success(res.data.message || `"${file.name}" restored.`);
+                setFiles((prev) => prev.filter((f) => f._id !== file._id));
+                window.dispatchEvent(new Event("hrms:file_manager_updated"));
+                fetchData();
+            } else {
+                toast.error(res.data?.message || "Failed to restore file.");
+            }
+        } catch (err) {
+            toast.error(err.response?.data?.message || "Failed to restore file.");
         }
     };
 
@@ -513,7 +552,7 @@ const FileManager = () => {
     return (
         <div className="space-y-6 pb-12 select-none animate-fadeIn">
             {/* ── HEADER ── */}
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-white p-6 rounded-[20px] border border-gray-150 shadow-xs">
+            <div className={`flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-6 ${CARD_3D}`}>
                 <div>
                     <div className="flex items-center gap-2.5">
                         <div className="w-10 h-10 rounded-xl bg-blue-50 text-[#2D79C7] flex items-center justify-center font-bold shadow-xs">
@@ -569,7 +608,7 @@ const FileManager = () => {
 
             {/* ── STORAGE STATS CARDS ── */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-white p-4.5 rounded-[16px] border border-gray-150 shadow-2xs">
+                <div className={CARD_3D_STAT}>
                     <div className="flex items-center justify-between">
                         <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Total Files</span>
                         <div className="w-8 h-8 rounded-lg bg-blue-50 text-[#2D79C7] flex items-center justify-center">
@@ -582,7 +621,7 @@ const FileManager = () => {
                     <p className="text-[11px] font-semibold text-slate-400 mt-0.5">Stored in Cloud</p>
                 </div>
 
-                <div className="bg-white p-4.5 rounded-[16px] border border-gray-150 shadow-2xs">
+                <div className={CARD_3D_STAT}>
                     <div className="flex items-center justify-between">
                         <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Total Space</span>
                         <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
@@ -595,7 +634,7 @@ const FileManager = () => {
                     <p className="text-[11px] font-semibold text-slate-400 mt-0.5">Used storage</p>
                 </div>
 
-                <div className="bg-white p-4.5 rounded-[16px] border border-gray-150 shadow-2xs">
+                <div className={CARD_3D_STAT}>
                     <div className="flex items-center justify-between">
                         <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Images & Media</span>
                         <div className="w-8 h-8 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center">
@@ -610,7 +649,7 @@ const FileManager = () => {
                     </p>
                 </div>
 
-                <div className="bg-white p-4.5 rounded-[16px] border border-gray-150 shadow-2xs">
+                <div className={CARD_3D_STAT}>
                     <div className="flex items-center justify-between">
                         <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Documents & Sheets</span>
                         <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">
@@ -627,7 +666,7 @@ const FileManager = () => {
             </div>
 
             {/* ── BREADCRUMB ADDRESS BAR & CONTROLS ── */}
-            <div className="bg-white p-3 sm:p-4 rounded-[16px] border border-gray-150 shadow-2xs flex flex-col md:flex-row items-center justify-between gap-3">
+            <div className={`p-3 sm:p-4 flex flex-col md:flex-row items-center justify-between gap-3 ${CARD_3D}`}>
                 {/* Left: Back button + Breadcrumb Trail */}
                 <div className="flex items-center gap-2 w-full md:w-auto flex-1 overflow-x-auto scrollbar-none">
                     {currentFolder && (
@@ -671,8 +710,8 @@ const FileManager = () => {
 
                 {/* Right: Quick Scope Filter, Search & View Controls */}
                 <div className="flex items-center gap-2.5 w-full md:w-auto justify-end shrink-0">
-                    {/* Filter: All / My Files / Shared */}
-                    <div className="flex items-center bg-gray-100 p-0.5 rounded-xl border border-gray-200 text-xs font-bold">
+                    {/* Filter: All / My Files / Shared / Trash (Global Admin) */}
+                    <div className="flex items-center bg-slate-100/90 p-1 rounded-xl text-xs font-bold shadow-inner">
                         <button
                             type="button"
                             onClick={() => setFileFilter("all")}
@@ -701,6 +740,18 @@ const FileManager = () => {
                             <Users className="w-3 h-3" />
                             <span>Shared with me</span>
                         </button>
+                        {isGlobalAdmin && (
+                            <button
+                                type="button"
+                                onClick={() => setFileFilter("trash")}
+                                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1 ${
+                                    fileFilter === "trash" ? "bg-white text-rose-600 shadow-2xs" : "text-slate-500 hover:text-rose-600"
+                                }`}
+                            >
+                                <Trash2 className="w-3 h-3" />
+                                <span>Trash</span>
+                            </button>
+                        )}
                     </div>
 
                     {/* Search Input */}
@@ -764,7 +815,7 @@ const FileManager = () => {
                             <div
                                 key={f._id}
                                 onClick={() => handleOpenFolder(f)}
-                                className="group relative bg-white border border-gray-200 hover:border-[#2D79C7]/50 rounded-[14px] p-3.5 hover:shadow-md transition-all duration-200 cursor-pointer flex items-center justify-between gap-2.5"
+                                className={`group relative p-3.5 cursor-pointer flex items-center justify-between gap-2.5 ${CARD_3D_ITEM}`}
                             >
                                 <div className="flex items-center gap-2.5 min-w-0 flex-1">
                                     <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200/60 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
@@ -823,30 +874,34 @@ const FileManager = () => {
                 {loading ? (
                     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
                         {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
-                            <div key={i} className="bg-white border border-gray-150 rounded-[16px] p-4 h-48 animate-pulse" />
+                            <div key={i} className={`p-4 h-48 animate-pulse ${CARD_3D_ITEM}`} />
                         ))}
                     </div>
                 ) : folders.length === 0 && files.length === 0 ? (
-                    /* ── EMPTY FOLDER STATE ── */
-                    <div className="bg-white rounded-[20px] border border-gray-150 p-12 text-center shadow-xs">
+                    /* ── EMPTY FOLDER / TRASH STATE ── */
+                    <div className={`p-12 text-center ${CARD_3D}`}>
                         <div className="w-16 h-16 rounded-2xl bg-blue-50 text-[#2D79C7] flex items-center justify-center mx-auto mb-4">
-                            <Folder className="w-8 h-8 fill-blue-100" />
+                            {fileFilter === "trash" ? <Trash2 className="w-8 h-8 text-rose-500" /> : <Folder className="w-8 h-8 fill-blue-100" />}
                         </div>
                         <h3 className="text-base font-black text-slate-800">
-                            {fileFilter === "shared"
+                            {fileFilter === "trash"
+                                ? "Trash is empty"
+                                : fileFilter === "shared"
                                 ? "No files shared with you yet"
                                 : currentFolder
                                 ? `"${currentFolder.name}" is empty`
                                 : "No files or folders yet"}
                         </h3>
                         <p className="text-xs font-semibold text-slate-400 mt-1 max-w-sm mx-auto">
-                            {fileFilter === "shared"
+                            {fileFilter === "trash"
+                                ? "Deleted files will appear here so Global Admins can restore them anytime."
+                                : fileFilter === "shared"
                                 ? "When colleagues share files with you, they will appear here."
                                 : currentFolder
                                 ? "Create a subfolder, excel sheet, word doc or upload files here."
                                 : "Start by creating a folder, sheet, word document or upload files."}
                         </p>
-                        {fileFilter !== "shared" && (
+                        {fileFilter !== "shared" && fileFilter !== "trash" && (
                             <div className="flex flex-wrap items-center justify-center gap-2.5 mt-5">
                                 <button
                                     onClick={() => setIsFolderModalOpen(true)}
@@ -888,7 +943,7 @@ const FileManager = () => {
                             return (
                                 <div
                                     key={file._id}
-                                    className="group bg-white rounded-[16px] border border-gray-150 hover:border-gray-300 hover:shadow-md transition-all duration-200 overflow-hidden flex flex-col justify-between"
+                                    className={`group overflow-hidden flex flex-col justify-between ${CARD_3D_ITEM}`}
                                 >
                                     {/* Thumbnail / Preview Box */}
                                     <div
@@ -945,24 +1000,29 @@ const FileManager = () => {
                                             </div>
                                         </div>
 
-                                        {/* Sharing Status Label */}
-                                        {isSharedWithMe && (
-                                            <div className="text-[10px] font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-md border border-purple-200/80 truncate flex items-center gap-1">
+                                         {/* Sharing / Trash Status Label */}
+                                        {fileFilter === "trash" ? (
+                                            <div className="text-[10px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-md truncate flex items-center gap-1">
+                                                <Trash2 className="w-2.5 h-2.5 shrink-0" />
+                                                <span className="truncate">
+                                                    Deleted by {file.trashedBy?.fullName || file.uploadedBy?.fullName || "User"}
+                                                </span>
+                                            </div>
+                                        ) : isSharedWithMe ? (
+                                            <div className="text-[10px] font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-md truncate flex items-center gap-1">
                                                 <Users className="w-2.5 h-2.5 shrink-0" />
                                                 <span className="truncate">
                                                     Shared by {file.uploadedBy?.fullName || "Colleague"}
                                                 </span>
                                             </div>
-                                        )}
-
-                                        {isSharedByMe && (
-                                            <div className="text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200/80 truncate flex items-center gap-1">
+                                        ) : isSharedByMe ? (
+                                            <div className="text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md truncate flex items-center gap-1">
                                                 <Share2 className="w-2.5 h-2.5 shrink-0" />
                                                 <span className="truncate">
                                                     Shared with {sharedCount === 1 ? (file.sharedWith[0]?.user?.fullName || "1 person") : `${sharedCount} people`}
                                                 </span>
                                             </div>
-                                        )}
+                                        ) : null}
 
                                         {/* Action Bar */}
                                         <div className="flex items-center justify-between pt-2 border-t border-gray-100 mt-1">
@@ -970,6 +1030,25 @@ const FileManager = () => {
                                                 {file.category}
                                             </span>
 
+                                            {fileFilter === "trash" ? (
+                                                <div className="flex items-center gap-1">
+                                                    <button
+                                                        onClick={() => handleRestoreFile(file)}
+                                                        title="Restore File"
+                                                        className="inline-flex items-center gap-1 px-2 py-1 text-[10.5px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-md transition-colors cursor-pointer"
+                                                    >
+                                                        <RotateCcw className="w-3 h-3" />
+                                                        <span>Restore</span>
+                                                    </button>
+                                                    <button
+                                                        onClick={() => setDeleteTargetFile(file)}
+                                                        title="Delete Forever"
+                                                        className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-md transition-colors cursor-pointer"
+                                                    >
+                                                        <Trash2 className="w-3.5 h-3.5" />
+                                                    </button>
+                                                </div>
+                                            ) : (
                                             <div className="flex items-center gap-1">
                                                 {/* Share button */}
                                                 <button
@@ -997,7 +1076,7 @@ const FileManager = () => {
                                                 </button>
 
                                                 {/* Rename only if owner or admin */}
-                                                {(isOwner || user?.role === "global_admin") && (
+                                                {(isOwner || isGlobalAdmin) && (
                                                     <button
                                                         onClick={() => handleOpenRenameFile(file)}
                                                         title="Rename File"
@@ -1008,16 +1087,17 @@ const FileManager = () => {
                                                 )}
 
                                                 {/* Delete only if owner or admin */}
-                                                {(isOwner || user?.role === "global_admin") && (
+                                                {(isOwner || isGlobalAdmin) && (
                                                     <button
                                                         onClick={() => setDeleteTargetFile(file)}
-                                                        title="Delete File"
+                                                        title="Move to Trash"
                                                         className="p-1.5 text-rose-400 hover:text-rose-600 hover:bg-rose-50 rounded-md transition-colors cursor-pointer"
                                                     >
                                                         <Trash2 className="w-3.5 h-3.5" />
                                                     </button>
                                                 )}
                                             </div>
+                                            )}
                                         </div>
                                     </div>
                                 </div>
@@ -1026,7 +1106,7 @@ const FileManager = () => {
                     </div>
                 ) : (
                     /* ── LIST / TABLE VIEW ── */
-                    <div className="bg-white rounded-[20px] border border-gray-150 overflow-hidden shadow-2xs">
+                    <div className={`overflow-hidden ${CARD_3D}`}>
                         <div className="overflow-x-auto">
                             <table className="w-full whitespace-nowrap text-left">
                                 <thead className="bg-gray-50/75 border-b border-gray-150 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
@@ -1088,51 +1168,73 @@ const FileManager = () => {
                                                 </td>
                                                 <td className="py-3 px-4 text-right">
                                                     <div className="flex items-center justify-end gap-1.5">
-                                                        <button
-                                                            onClick={() => handleOpenFile(file)}
-                                                            title={isDocOrSheet ? "Open & Edit" : "Preview"}
-                                                            className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-gray-100 rounded-lg transition-colors cursor-pointer"
-                                                        >
-                                                            {isDocOrSheet ? <Edit3 className="w-4 h-4 text-emerald-600" /> : <Eye className="w-4 h-4" />}
-                                                        </button>
-                                                        <button
-                                                            onClick={() => setShareTargetFile(file)}
-                                                            title="Share"
-                                                            className="p-1.5 text-blue-500 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
-                                                        >
-                                                            <Share2 className="w-4 h-4" />
-                                                        </button>
-                                                        <button
-                                                            onClick={() => handleCopyLink(file.url)}
-                                                            title="Copy Link"
-                                                            className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-gray-100 rounded-lg transition-colors cursor-pointer"
-                                                        >
-                                                            <Link2 className="w-4 h-4" />
-                                                        </button>
-                                                        <button
-                                                            onClick={() => handleDownload(file)}
-                                                            title="Download"
-                                                            className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-gray-100 rounded-lg transition-colors cursor-pointer"
-                                                        >
-                                                            <Download className="w-4 h-4" />
-                                                        </button>
-                                                        {(isOwner || user?.role === "global_admin") && (
-                                                            <button
-                                                                onClick={() => handleOpenRenameFile(file)}
-                                                                title="Rename"
-                                                                className="p-1.5 text-slate-400 hover:text-[#2D79C7] hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
-                                                            >
-                                                                <Edit3 className="w-4 h-4" />
-                                                            </button>
-                                                        )}
-                                                        {(isOwner || user?.role === "global_admin") && (
-                                                            <button
-                                                                onClick={() => setDeleteTargetFile(file)}
-                                                                title="Delete"
-                                                                className="p-1.5 text-rose-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                                                            >
-                                                                <Trash2 className="w-4 h-4" />
-                                                            </button>
+                                                        {fileFilter === "trash" ? (
+                                                            <>
+                                                                <button
+                                                                    onClick={() => handleRestoreFile(file)}
+                                                                    title="Restore File"
+                                                                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition-colors cursor-pointer"
+                                                                >
+                                                                    <RotateCcw className="w-3.5 h-3.5" />
+                                                                    <span>Restore</span>
+                                                                </button>
+                                                                <button
+                                                                    onClick={() => setDeleteTargetFile(file)}
+                                                                    title="Delete Forever"
+                                                                    className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                                                >
+                                                                    <Trash2 className="w-4 h-4" />
+                                                                </button>
+                                                            </>
+                                                        ) : (
+                                                            <>
+                                                                <button
+                                                                    onClick={() => handleOpenFile(file)}
+                                                                    title={isDocOrSheet ? "Open & Edit" : "Preview"}
+                                                                    className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-gray-100 rounded-lg transition-colors cursor-pointer"
+                                                                >
+                                                                    {isDocOrSheet ? <Edit3 className="w-4 h-4 text-emerald-600" /> : <Eye className="w-4 h-4" />}
+                                                                </button>
+                                                                <button
+                                                                    onClick={() => setShareTargetFile(file)}
+                                                                    title="Share"
+                                                                    className="p-1.5 text-blue-500 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
+                                                                >
+                                                                    <Share2 className="w-4 h-4" />
+                                                                </button>
+                                                                <button
+                                                                    onClick={() => handleCopyLink(file.url)}
+                                                                    title="Copy Link"
+                                                                    className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-gray-100 rounded-lg transition-colors cursor-pointer"
+                                                                >
+                                                                    <Link2 className="w-4 h-4" />
+                                                                </button>
+                                                                <button
+                                                                    onClick={() => handleDownload(file)}
+                                                                    title="Download"
+                                                                    className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-gray-100 rounded-lg transition-colors cursor-pointer"
+                                                                >
+                                                                    <Download className="w-4 h-4" />
+                                                                </button>
+                                                                {(isOwner || isGlobalAdmin) && (
+                                                                    <button
+                                                                        onClick={() => handleOpenRenameFile(file)}
+                                                                        title="Rename"
+                                                                        className="p-1.5 text-slate-400 hover:text-[#2D79C7] hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
+                                                                    >
+                                                                        <Edit3 className="w-4 h-4" />
+                                                                    </button>
+                                                                )}
+                                                                {(isOwner || isGlobalAdmin) && (
+                                                                    <button
+                                                                        onClick={() => setDeleteTargetFile(file)}
+                                                                        title="Move to Trash"
+                                                                        className="p-1.5 text-rose-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                                                    >
+                                                                        <Trash2 className="w-4 h-4" />
+                                                                    </button>
+                                                                )}
+                                                            </>
                                                         )}
                                                     </div>
                                                 </td>
@@ -1451,9 +1553,13 @@ const FileManager = () => {
                 isOpen={!!deleteTargetFile}
                 onClose={() => setDeleteTargetFile(null)}
                 onConfirm={handleDeleteConfirm}
-                title="Delete File Permanently?"
-                message={`Are you sure you want to delete "${deleteTargetFile?.name}"? This action cannot be undone and the file will be removed from storage.`}
-                confirmText={deleting ? "Deleting..." : "Delete File"}
+                title={fileFilter === "trash" ? "Delete File Permanently?" : "Move File to Trash?"}
+                message={
+                    fileFilter === "trash"
+                        ? `Are you sure you want to permanently delete "${deleteTargetFile?.name}"? This cannot be undone and the file will be removed from storage.`
+                        : `Are you sure you want to move "${deleteTargetFile?.name}" to Trash? Global Admins can restore it from the Trash tab.`
+                }
+                confirmText={deleting ? "Deleting..." : (fileFilter === "trash" ? "Delete Forever" : "Move to Trash")}
                 cancelText="Cancel"
                 isDestructive={true}
             />

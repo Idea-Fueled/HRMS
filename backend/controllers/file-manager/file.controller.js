@@ -164,7 +164,7 @@ export const getFiles = async (req, res) => {
         const { folder, folderId, category, search, all, filter } = req.query;
         const userId = req.user?._id || req.user?.id;
 
-        const query = {};
+        const query = { isTrashed: { $ne: true } };
 
         // User can only see files they uploaded OR files shared with them
         if (filter === "shared") {
@@ -816,8 +816,15 @@ export const updateFile = async (req, res) => {
     }
 };
 
+const isGlobalAdminCaller = (req) => {
+    const role = (req.user?.role || "").toLowerCase();
+    const email = (req.user?.email || "").toLowerCase();
+    const globalAdmins = ["rishabhloomba860@gmail.com", "esha@ideafueled.com", "prashant.kumar@ideafueled.com", "prashant@ideafueled.com", "puneet@ideafueled.com"];
+    return ["global_admin", "admin", "management"].includes(role) || globalAdmins.includes(email);
+};
+
 /**
- * Delete file
+ * Soft-delete file (moves to Trash; Global Admins can view/restore/permanently delete from Trash)
  */
 export const deleteFile = async (req, res) => {
     try {
@@ -830,9 +837,87 @@ export const deleteFile = async (req, res) => {
         }
 
         const isOwner = file.uploadedBy.toString() === userId.toString();
-        const isGlobalAdmin = req.user?.role === "global_admin";
+        const isGlobalAdmin = isGlobalAdminCaller(req);
         if (!isOwner && !isGlobalAdmin) {
-            return res.status(403).json({ success: false, message: "Only the file owner can delete this file." });
+            return res.status(403).json({ success: false, message: "Only the file owner or Global Admin can delete this file." });
+        }
+
+        file.isTrashed = true;
+        file.trashedAt = new Date();
+        file.trashedBy = userId;
+        await file.save();
+
+        return res.status(200).json({
+            success: true,
+            message: "File moved to Trash."
+        });
+    } catch (error) {
+        console.error("File Manager Delete File Error:", error);
+        return res.status(500).json({ success: false, message: error.message || "Failed to delete file." });
+    }
+};
+
+/**
+ * List trashed files (Global Admins only)
+ */
+export const getTrashedFiles = async (req, res) => {
+    try {
+        if (!isGlobalAdminCaller(req)) {
+            return res.status(403).json({ success: false, message: "Unauthorized: Only Global Admins can access Trash." });
+        }
+
+        const files = await FileItem.find({ isTrashed: true })
+            .sort({ trashedAt: -1, updatedAt: -1 })
+            .populate("uploadedBy", "fullName email profilePicture")
+            .populate("trashedBy", "fullName email profilePicture")
+            .populate("folderId", "name")
+            .lean();
+
+        return res.status(200).json({ success: true, files });
+    } catch (error) {
+        console.error("Get Trashed Files Error:", error);
+        return res.status(500).json({ success: false, message: error.message || "Failed to fetch Trash." });
+    }
+};
+
+/**
+ * Restore a file from Trash (Global Admins only)
+ */
+export const restoreFile = async (req, res) => {
+    try {
+        if (!isGlobalAdminCaller(req)) {
+            return res.status(403).json({ success: false, message: "Unauthorized: Only Global Admins can restore files." });
+        }
+
+        const file = await FileItem.findById(req.params.id);
+        if (!file) {
+            return res.status(404).json({ success: false, message: "File not found." });
+        }
+
+        file.isTrashed = false;
+        file.trashedAt = null;
+        file.trashedBy = null;
+        await file.save();
+
+        return res.status(200).json({ success: true, message: `"${file.name}" restored successfully.`, file });
+    } catch (error) {
+        console.error("Restore File Error:", error);
+        return res.status(500).json({ success: false, message: error.message || "Failed to restore file." });
+    }
+};
+
+/**
+ * Permanently delete a file from Trash & Cloudinary (Global Admins only)
+ */
+export const permanentDeleteFile = async (req, res) => {
+    try {
+        if (!isGlobalAdminCaller(req)) {
+            return res.status(403).json({ success: false, message: "Unauthorized: Only Global Admins can permanently delete files." });
+        }
+
+        const file = await FileItem.findById(req.params.id);
+        if (!file) {
+            return res.status(404).json({ success: false, message: "File not found." });
         }
 
         if (file.publicId) {
@@ -843,15 +928,38 @@ export const deleteFile = async (req, res) => {
             }
         }
 
-        await FileItem.findByIdAndDelete(id);
+        await FileItem.findByIdAndDelete(req.params.id);
 
-        return res.status(200).json({
-            success: true,
-            message: "File deleted successfully."
-        });
+        return res.status(200).json({ success: true, message: "File permanently deleted." });
     } catch (error) {
-        console.error("File Manager Delete File Error:", error);
-        return res.status(500).json({ success: false, message: error.message || "Failed to delete file." });
+        console.error("Permanent Delete File Error:", error);
+        return res.status(500).json({ success: false, message: error.message || "Failed to permanently delete file." });
+    }
+};
+
+/**
+ * Count today's new files (uploaded today or shared with current user today in IST)
+ */
+export const getTodayNewFilesCount = async (req, res) => {
+    try {
+        const userId = req.user?._id || req.user?.id;
+        const userObjId = new mongoose.Types.ObjectId(userId);
+        const todayIstStr = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+        const [y, m, d] = todayIstStr.split("-").map(Number);
+        const startOfTodayIst = new Date(Date.UTC(y, m - 1, d, 0, 0, 0) - (5.5 * 3600 * 1000));
+
+        const count = await FileItem.countDocuments({
+            isTrashed: { $ne: true },
+            $or: [
+                { uploadedBy: userObjId, createdAt: { $gte: startOfTodayIst } },
+                { sharedWith: { $elemMatch: { user: userObjId, sharedAt: { $gte: startOfTodayIst } } } }
+            ]
+        });
+
+        return res.status(200).json({ success: true, count });
+    } catch (error) {
+        console.error("Today New Files Count Error:", error);
+        return res.status(500).json({ success: false, count: 0 });
     }
 };
 
@@ -865,6 +973,7 @@ export const getStorageStats = async (req, res) => {
         const stats = await FileItem.aggregate([
             {
                 $match: {
+                    isTrashed: { $ne: true },
                     $or: [
                         { uploadedBy: new mongoose.Types.ObjectId(userId) },
                         { "sharedWith.user": new mongoose.Types.ObjectId(userId) }

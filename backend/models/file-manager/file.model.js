@@ -81,6 +81,20 @@ const fileSchema = new mongoose.Schema(
         documentContent: {
             type: mongoose.Schema.Types.Mixed,
             default: null
+        },
+        isTrashed: {
+            type: Boolean,
+            default: false,
+            index: true
+        },
+        trashedAt: {
+            type: Date,
+            default: null
+        },
+        trashedBy: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "User",
+            default: null
         }
     },
     {
