@@ -409,7 +409,7 @@ export const normalizeAndHealAttendanceRecord = (attObj, assignedShift = null) =
         if (needsSmartBio) {
             const debouncedBio = [];
             for (const l of bioLogs) {
-                if (debouncedBio.length === 0 || Math.abs((l.timestamp.getTime() - debouncedBio[debouncedBio.length - 1].getTime()) / 1000) >= 45) {
+                if (debouncedBio.length === 0 || Math.abs((l.timestamp.getTime() - debouncedBio[debouncedBio.length - 1].getTime()) / 1000) >= 1) {
                     debouncedBio.push(l.timestamp);
                 }
             }

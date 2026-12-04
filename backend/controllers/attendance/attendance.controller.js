@@ -1768,7 +1768,7 @@ export const syncBiometricPunches = async (req, res) => {
             // Sort chronologically
             punches.sort((a, b) => a.getTime() - b.getTime());
 
-            // Debounce: filter duplicate punches closer than 45 seconds
+            // Deduplicate only exact same-second re-synced punches (preserve all 1s+ punches)
             const filteredPunches = [];
             for (const p of punches) {
                 if (filteredPunches.length === 0) {
@@ -1776,7 +1776,7 @@ export const syncBiometricPunches = async (req, res) => {
                 } else {
                     const lastP = filteredPunches[filteredPunches.length - 1];
                     const diffSec = Math.abs((p.getTime() - lastP.getTime()) / 1000);
-                    if (diffSec >= 45) {
+                    if (diffSec >= 1) {
                         filteredPunches.push(p);
                     }
                 }
@@ -1828,7 +1828,7 @@ export const syncBiometricPunches = async (req, res) => {
             const allBioTimes = [...existingBioTimes, ...filteredPunches];
             allBioTimes.sort((a, b) => a.getTime() - b.getTime());
 
-            // Debounce: filter duplicate punches closer than 45 seconds
+            // Deduplicate only exact same-second re-synced punches (preserve all 1s+ punches)
             const mergedBioPunches = [];
             for (const p of allBioTimes) {
                 if (mergedBioPunches.length === 0) {
@@ -1836,7 +1836,7 @@ export const syncBiometricPunches = async (req, res) => {
                 } else {
                     const lastP = mergedBioPunches[mergedBioPunches.length - 1];
                     const diffSec = Math.abs((p.getTime() - lastP.getTime()) / 1000);
-                    if (diffSec >= 45) {
+                    if (diffSec >= 1) {
                         mergedBioPunches.push(p);
                     }
                 }
