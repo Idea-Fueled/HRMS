@@ -518,20 +518,31 @@ export const shareFile = async (req, res) => {
             return res.status(404).json({ success: false, message: "File not found." });
         }
 
-        const isOwner = file.uploadedBy.toString() === currentUserId.toString();
+        const ownerIdStr = file.uploadedBy.toString();
+        const currentUserIdStr = currentUserId.toString();
+        const isOwner = ownerIdStr === currentUserIdStr;
         const isGlobalAdmin = req.user?.role === "global_admin";
-        if (!isOwner && !isGlobalAdmin) {
-            return res.status(403).json({ success: false, message: "Only the file owner can modify sharing." });
+        const isSharedWithCurrentUser = (file.sharedWith || []).some(
+            (s) => s.user && s.user.toString() === currentUserIdStr
+        );
+
+        if (!isOwner && !isGlobalAdmin && !isSharedWithCurrentUser) {
+            return res.status(403).json({ success: false, message: "You do not have permission to share this file." });
         }
 
         if (!Array.isArray(userIds)) {
             return res.status(400).json({ success: false, message: "userIds must be an array." });
         }
 
-        // Filter out the owner themselves
-        const cleanIds = userIds.filter(uid => uid.toString() !== currentUserId.toString());
+        // Exclude actual file owner (never the current sharer) and preserve sharer's own access if non-owner
+        const cleanSet = new Set(
+            userIds.map((uid) => uid.toString()).filter((uid) => uid !== ownerIdStr)
+        );
+        if (!isOwner && isSharedWithCurrentUser) {
+            cleanSet.add(currentUserIdStr);
+        }
 
-        file.sharedWith = cleanIds.map(uid => ({
+        file.sharedWith = Array.from(cleanSet).map((uid) => ({
             user: uid,
             sharedAt: new Date(),
             canEdit: true
