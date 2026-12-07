@@ -119,6 +119,35 @@ export const uploadFiles = async (req, res) => {
 
             const { category, resourceType } = getCategoryAndResourceType(file.mimetype, extension);
 
+            // If uploading an Excel/CSV file, parse its sheets into documentContent so the in-app Spreadsheet Editor opens with full data
+            let parsedDocumentContent = null;
+            if (["xlsx", "xls", "csv"].includes(extension)) {
+                try {
+                    const wb = XLSX.read(file.buffer, { type: "buffer" });
+                    const parsedSheets = (wb.SheetNames || []).map((sheetName, idx) => {
+                        const ws = wb.Sheets[sheetName];
+                        const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" });
+                        return {
+                            id: `sheet-${idx + 1}`,
+                            name: sheetName || `Sheet${idx + 1}`,
+                            data: rows.length > 0 ? rows : [[""]],
+                            styles: {},
+                            colWidths: {},
+                            freezeHeader: true
+                        };
+                    });
+                    if (parsedSheets.length > 0) {
+                        parsedDocumentContent = {
+                            version: 2,
+                            activeSheetId: parsedSheets[0].id,
+                            sheets: parsedSheets
+                        };
+                    }
+                } catch (parseErr) {
+                    console.warn("Could not parse uploaded spreadsheet buffer:", parseErr.message);
+                }
+            }
+
             // Upload to Cloudinary under folder
             const folderSlug = folderName ? folderName.toLowerCase().replace(/[^a-z0-9_-]/g, "_") : "general";
             const cloudinaryFolder = `hrms_file_manager/${folderSlug}`;
@@ -137,7 +166,8 @@ export const uploadFiles = async (req, res) => {
                 category: category,
                 folder: folderName,
                 folderId: folderId,
-                uploadedBy: uploadedBy
+                uploadedBy: uploadedBy,
+                documentContent: parsedDocumentContent
             });
 
             await fileDoc.populate("uploadedBy", "fullName email profilePicture");

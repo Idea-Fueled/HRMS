@@ -223,9 +223,24 @@ const SpreadsheetEditorModal = ({ file, isOpen, onClose, onSaveSuccess }) => {
     const cellInputRefs = useRef({});
     const toolbarRef = useRef(null);
 
-    // Initialize workbook from file.documentContent (supports both v2 workbook & legacy 2D array)
+    // Initialize workbook from file.documentContent, or fallback to fetching & parsing file.url for uploaded Excel/CSV files
     useEffect(() => {
         if (!isOpen || !file) return;
+        let cancelled = false;
+
+        const resetEditorUi = () => {
+            setActiveCell({ r: 0, c: 0 });
+            setEditingCell(null);
+            setHistory([]);
+            setRedoStack([]);
+            setHasUnsavedChanges(false);
+            setSearchQuery("");
+            setShowSearch(false);
+            setFilterEnabled(false);
+            setColumnFilters({});
+            setOpenFilterCol(null);
+        };
+
         const content = file.documentContent;
         if (content && typeof content === "object" && !Array.isArray(content) && Array.isArray(content.sheets) && content.sheets.length > 0) {
             const loaded = content.sheets.map((s, idx) => ({
@@ -238,23 +253,54 @@ const SpreadsheetEditorModal = ({ file, isOpen, onClose, onSaveSuccess }) => {
             }));
             setSheets(loaded);
             setActiveSheetId(content.activeSheetId && loaded.some(s => s.id === content.activeSheetId) ? content.activeSheetId : loaded[0].id);
-        } else if (Array.isArray(content) && content.length > 0) {
+            resetEditorUi();
+            return;
+        }
+
+        if (Array.isArray(content) && content.length > 0) {
             setSheets([createBlankSheet("sheet-1", "Sheet1", content)]);
             setActiveSheetId("sheet-1");
+            resetEditorUi();
+            return;
+        }
+
+        if (file.url) {
+            (async () => {
+                try {
+                    const resp = await fetch(file.url);
+                    if (!resp.ok) throw new Error("Failed to fetch spreadsheet file");
+                    const buf = await resp.arrayBuffer();
+                    if (cancelled) return;
+                    const wb = XLSX.read(buf, { type: "array" });
+                    const parsedSheets = (wb.SheetNames || []).map((sheetName, idx) => {
+                        const ws = wb.Sheets[sheetName];
+                        const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" });
+                        return createBlankSheet(`sheet-${idx + 1}`, sheetName || `Sheet${idx + 1}`, rows.length > 0 ? rows : [[""]]);
+                    });
+                    if (parsedSheets.length > 0) {
+                        setSheets(parsedSheets);
+                        setActiveSheetId(parsedSheets[0].id);
+                        resetEditorUi();
+                        return;
+                    }
+                } catch (err) {
+                    console.warn("Could not parse remote spreadsheet:", err);
+                }
+                if (!cancelled) {
+                    setSheets([createBlankSheet("sheet-1", "Sheet1")]);
+                    setActiveSheetId("sheet-1");
+                    resetEditorUi();
+                }
+            })();
         } else {
             setSheets([createBlankSheet("sheet-1", "Sheet1")]);
             setActiveSheetId("sheet-1");
+            resetEditorUi();
         }
-        setActiveCell({ r: 0, c: 0 });
-        setEditingCell(null);
-        setHistory([]);
-        setRedoStack([]);
-        setHasUnsavedChanges(false);
-        setSearchQuery("");
-        setShowSearch(false);
-        setFilterEnabled(false);
-        setColumnFilters({});
-        setOpenFilterCol(null);
+
+        return () => {
+            cancelled = true;
+        };
     }, [isOpen, file]);
 
     // Lock body scroll when full-screen editor is open

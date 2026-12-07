@@ -3,12 +3,11 @@ import { useAuth } from "../context/AuthContext";
 import { logoutUser } from "../services/auth.service";
 
 /* ─────────────────────────────────────────────
-   1-HOUR STRICT AUTO LOGOUT CONTROLLER
-   - Exactly 60 Minutes (1 Hour) from Login Time
-   - Logs out automatically after 1 hour, whether active or inactive
+   12-HOUR SESSION AUTO LOGOUT CONTROLLER
+   - 12 Hours from Login Time (full workday without interruptions)
    - Safe in background tabs (no sleep detection, tab switching will NOT log out)
 ───────────────────────────────────────────── */
-const SESSION_DURATION_MS = 60 * 60 * 1000; // 1 hour (60 minutes)
+const SESSION_DURATION_MS = 12 * 60 * 60 * 1000; // 12 hours
 
 const SessionTimeoutManager = () => {
     const { user, logout } = useAuth();
