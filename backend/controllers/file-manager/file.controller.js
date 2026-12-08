@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import XLSX from "xlsx";
+import mammoth from "mammoth";
 import FileItem from "../../models/file-manager/file.model.js";
 import Folder from "../../models/file-manager/folder.model.js";
 import User from "../../models/users/user.model.js";
@@ -145,6 +146,15 @@ export const uploadFiles = async (req, res) => {
                     }
                 } catch (parseErr) {
                     console.warn("Could not parse uploaded spreadsheet buffer:", parseErr.message);
+                }
+            } else if (extension === "docx") {
+                try {
+                    const result = await mammoth.convertToHtml({ buffer: file.buffer });
+                    if (result?.value && result.value.trim()) {
+                        parsedDocumentContent = result.value;
+                    }
+                } catch (docErr) {
+                    console.warn("Could not parse uploaded docx buffer:", docErr.message);
                 }
             }
 
@@ -425,9 +435,10 @@ export const deleteFolder = async (req, res) => {
         // Get all descendant subfolder IDs
         const allDescendantIds = await getAllDescendantFolderIds(folder._id);
 
-        // Check if this folder OR any subfolder contains files
+        // Check if this folder OR any subfolder contains active (non-trashed) files
         const fileCount = await FileItem.countDocuments({
-            folderId: { $in: allDescendantIds }
+            folderId: { $in: allDescendantIds },
+            isTrashed: { $ne: true }
         });
 
         if (fileCount > 0) {
@@ -438,6 +449,12 @@ export const deleteFolder = async (req, res) => {
                 message: "This folder contains some media, first delete them."
             });
         }
+
+        // Detach any trashed files pointing to these folders so restoring them puts them at Home
+        await FileItem.updateMany(
+            { folderId: { $in: allDescendantIds }, isTrashed: true },
+            { $set: { folderId: null, folder: "" } }
+        );
 
         // Safe to delete folder and all descendant subfolders
         await Folder.deleteMany({ _id: { $in: allDescendantIds } });
@@ -485,6 +502,7 @@ export const getFolders = async (req, res) => {
                 const [filesCount, subfoldersCount] = await Promise.all([
                     FileItem.countDocuments({
                         folderId: f._id,
+                        isTrashed: { $ne: true },
                         $or: [
                             { uploadedBy: userId },
                             { "sharedWith.user": userId }
@@ -990,6 +1008,45 @@ export const getTodayNewFilesCount = async (req, res) => {
     } catch (error) {
         console.error("Today New Files Count Error:", error);
         return res.status(500).json({ success: false, count: 0 });
+    }
+};
+
+/**
+ * Hydrate Word document HTML content from Cloudinary URL for already-uploaded .docx files
+ */
+export const getWordDocumentContent = async (req, res) => {
+    try {
+        const file = await FileItem.findById(req.params.id);
+        if (!file) {
+            return res.status(404).json({ success: false, message: "File not found." });
+        }
+
+        if (typeof file.documentContent === "string" && file.documentContent.trim()) {
+            return res.status(200).json({ success: true, content: file.documentContent });
+        }
+
+        if (!file.url) {
+            return res.status(200).json({ success: true, content: "" });
+        }
+
+        const resp = await fetch(file.url);
+        if (!resp.ok) {
+            return res.status(200).json({ success: true, content: "" });
+        }
+        const arrayBuf = await resp.arrayBuffer();
+        const buffer = Buffer.from(arrayBuf);
+        const result = await mammoth.convertToHtml({ buffer });
+        const html = (result?.value || "").trim();
+
+        if (html) {
+            file.documentContent = html;
+            await file.save();
+        }
+
+        return res.status(200).json({ success: true, content: html });
+    } catch (error) {
+        console.error("Hydrate Word Content Error:", error);
+        return res.status(200).json({ success: true, content: "" });
     }
 };
 

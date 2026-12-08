@@ -14,6 +14,7 @@ import {
     restoreFile,
     permanentDeleteFile,
     getTodayNewFilesCount,
+    getWordDocumentContent,
     getStorageStats,
     shareFile,
     createDocument,
@@ -50,6 +51,7 @@ router.use(isAuthenticated, canAccessFileManager);
 router.post("/upload", uploadFileManager.array("files", 20), uploadFiles);
 router.post("/create-document", createDocument);
 router.put("/:id/content", updateDocumentContent);
+router.get("/:id/word-content", getWordDocumentContent);
 router.post("/:id/share", shareFile);
 router.get("/employees", getShareableEmployees);
 router.get("/today-count", getTodayNewFilesCount);

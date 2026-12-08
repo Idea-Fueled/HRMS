@@ -5,25 +5,53 @@ import {
     AlignCenter, AlignRight, AlignJustify, Undo, Redo, Table, Quote
 } from "lucide-react";
 import { toast } from "sonner";
-import { updateDocumentContent } from "../../services/file.service";
+import { updateDocumentContent, getWordDocumentContent } from "../../services/file.service";
 
 const WordEditorModal = ({ file, isOpen, onClose, onSaveSuccess }) => {
     const editorRef = useRef(null);
     const [saving, setSaving] = useState(false);
+    const [loadingDoc, setLoadingDoc] = useState(false);
     const [wordCount, setWordCount] = useState(0);
 
     useEffect(() => {
         if (!isOpen || !file) return;
+        let cancelled = false;
 
-        const initialContent =
-            typeof file.documentContent === "string" && file.documentContent.trim()
-                ? file.documentContent
-                : `<h2>${file.name?.replace(/\.[^/.]+$/, "")}</h2><p>Start drafting your document here...</p>`;
+        if (typeof file.documentContent === "string" && file.documentContent.trim()) {
+            if (editorRef.current) {
+                editorRef.current.innerHTML = file.documentContent;
+                updateMetrics();
+            }
+            return;
+        }
 
-        if (editorRef.current) {
-            editorRef.current.innerHTML = initialContent;
+        const fallbackHtml = `<h2>${file.name?.replace(/\.[^/.]+$/, "")}</h2><p>Start drafting your document here...</p>`;
+        if (file.url && (file.extension || "").toLowerCase() === "docx") {
+            setLoadingDoc(true);
+            getWordDocumentContent(file._id)
+                .then((res) => {
+                    if (cancelled || !editorRef.current) return;
+                    const html = res.data?.content?.trim() ? res.data.content : fallbackHtml;
+                    editorRef.current.innerHTML = html;
+                    updateMetrics();
+                })
+                .catch(() => {
+                    if (!cancelled && editorRef.current) {
+                        editorRef.current.innerHTML = fallbackHtml;
+                        updateMetrics();
+                    }
+                })
+                .finally(() => {
+                    if (!cancelled) setLoadingDoc(false);
+                });
+        } else if (editorRef.current) {
+            editorRef.current.innerHTML = fallbackHtml;
             updateMetrics();
         }
+
+        return () => {
+            cancelled = true;
+        };
     }, [isOpen, file]);
 
     if (!isOpen || !file) return null;

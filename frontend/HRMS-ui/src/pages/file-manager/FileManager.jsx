@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { useAuth } from "../../context/AuthContext";
 import { ViewToggle } from "../../components/SharedComponents";
 import ConfirmDialog from "../../components/ConfirmDialog";
+import * as XLSX from "xlsx";
 import {
     getFiles,
     getFolders,
@@ -246,17 +247,74 @@ const FileManager = () => {
         toast.success("File link copied to clipboard!");
     };
 
-    // Handle Direct Download
-    const handleDownload = (file) => {
-        if (!file?.url) return;
-        const link = document.createElement("a");
-        link.href = file.url;
-        link.download = file.originalName || file.name || "download";
-        link.target = "_blank";
-        link.rel = "noopener noreferrer";
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+    // Handle Direct Download (exports latest edited Excel/Word content, or fetches Blob with proper filename)
+    const handleDownload = async (file) => {
+        if (!file) return;
+        const baseName = (file.name || "download").replace(/\.[^/.]+$/, "");
+
+        // 1. In-app / edited Excel workbook -> export latest sheets as .xlsx
+        if (file.documentContent && typeof file.documentContent === "object" && Array.isArray(file.documentContent.sheets)) {
+            try {
+                const wb = XLSX.utils.book_new();
+                file.documentContent.sheets.forEach((s, idx) => {
+                    const ws = XLSX.utils.aoa_to_sheet(Array.isArray(s.data) ? s.data : [[""]]);
+                    XLSX.utils.book_append_sheet(wb, ws, (s.name || `Sheet${idx + 1}`).slice(0, 31));
+                });
+                XLSX.writeFile(wb, `${baseName}.xlsx`);
+                return;
+            } catch (e) {
+                console.warn("Excel export fallback to URL:", e);
+            }
+        }
+
+        // 2. In-app / edited Word document -> export latest HTML as .doc
+        if (typeof file.documentContent === "string" && file.documentContent.trim()) {
+            const header =
+                "<html xmlns:o='urn:schemas-microsoft-com:office:office' " +
+                "xmlns:w='urn:schemas-microsoft-com:office:word' " +
+                "xmlns='http://www.w3.org/TR/REC-html40'>" +
+                "<head><meta charset='utf-8'><title>" + baseName + "</title>" +
+                "<style>body{font-family:Arial,sans-serif;font-size:12pt;line-height:1.6;color:#1e293b;}table{border-collapse:collapse;width:100%;}td,th{border:1px solid #94a3b8;padding:8px;}</style>" +
+                "</head><body>" + file.documentContent + "</body></html>";
+            const blob = new Blob(["\ufeff", header], { type: "application/msword" });
+            const blobUrl = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = blobUrl;
+            link.download = `${baseName}.doc`;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(blobUrl);
+            return;
+        }
+
+        if (!file.url) return;
+
+        // 3. Binary/media files on Cloudinary -> fetch as Blob so browser respects exact filename & extension
+        const ext = file.extension ? `.${file.extension.replace(/^\./, "")}` : "";
+        const targetName = file.originalName || (file.name?.toLowerCase().endsWith(ext.toLowerCase()) ? file.name : `${baseName}${ext}`);
+        try {
+            const resp = await fetch(file.url);
+            if (!resp.ok) throw new Error("Fetch failed");
+            const blob = await resp.blob();
+            const blobUrl = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = blobUrl;
+            link.download = targetName;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(blobUrl);
+        } catch {
+            const link = document.createElement("a");
+            link.href = file.url;
+            link.download = targetName;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        }
     };
 
     // Handle File Delete (soft-delete to Trash, or permanent delete when inside Trash tab)

@@ -51,6 +51,10 @@ export const updateDocumentContent = async (id, content) => {
     return API.put(`/files/${id}/content`, { content });
 };
 
+export const getWordDocumentContent = async (id) => {
+    return API.get(`/files/${id}/word-content`);
+};
+
 export const getShareableEmployees = async () => {
     return API.get("/files/employees");
 };
