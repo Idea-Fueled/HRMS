@@ -526,7 +526,7 @@ const NotifyEmployeeSelector = ({ selectedEmployees, setSelectedEmployees }) => 
     useEffect(() => {
         const fetchEmps = async () => {
             try {
-                const res = await getAllEmployees();
+                const res = await getAllEmployees({ all: "true" });
                 if (res.data?.success && res.data.employees) {
                     setAllEmployees(res.data.employees);
                 } else if (res.data?.employees) {
@@ -2717,11 +2717,6 @@ const ApplyLeaveModal = ({ isOpen, onClose, onSubmitSuccess, initialLeaveType = 
 
         if (!reason.trim()) {
             toast.error("Reason for leave is required.");
-            return;
-        }
-
-        if (isPartial && (!selectedEmployees || selectedEmployees.length === 0)) {
-            toast.error("Please select at least one employee in notify.");
             return;
         }
 
