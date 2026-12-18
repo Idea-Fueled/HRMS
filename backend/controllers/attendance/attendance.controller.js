@@ -1887,6 +1887,20 @@ export const syncBiometricPunches = async (req, res) => {
 
             if (mergedBioPunches.length === 0) continue;
 
+            // Fast-path: if DB already has the exact same biometric timestamps for this employee+day, skip compute & bulkWrite
+            if (existing && Array.isArray(existing.logs)) {
+                const storedBioLogs = existing.logs
+                    .filter(l => l.timestamp && (l.source || "").toLowerCase() === "biometric")
+                    .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+                if (
+                    storedBioLogs.length === mergedBioPunches.length &&
+                    storedBioLogs.length > 0 &&
+                    mergedBioPunches.every((p, idx) => Math.abs(p.getTime() - new Date(storedBioLogs[idx].timestamp).getTime()) < 1000)
+                ) {
+                    continue;
+                }
+            }
+
             // Determine if this shift day is completed (past calendar day OR last punch > 90 mins ago)
             const todayIstStr = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
             const lastPunchTime = mergedBioPunches[mergedBioPunches.length - 1].getTime();
