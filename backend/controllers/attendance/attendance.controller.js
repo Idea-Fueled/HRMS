@@ -1589,6 +1589,50 @@ export const syncBiometricPunches = async (req, res) => {
             });
         }
 
+        // Fast pre-filter before ANY DB queries: ignore historical punches older than 35 days
+        // so large full-device memory dumps don't overload the backend with 100+ heavy DB batches.
+        const nowBuffer = Date.now() + 30 * 60 * 1000;
+        const recentCutoffMs = Date.now() - (35 * 24 * 60 * 60 * 1000);
+        const recentPunches = [];
+        let skippedHistorical = 0;
+
+        for (const item of rawPunches) {
+            const rawTs = item.timestamp || item.time || item.punchTime;
+            if (!rawTs) continue;
+            const cleanTs = String(rawTs).trim().replace(" ", "T");
+            const dtMatch = cleanTs.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{1,2}):(\d{2})(?::(\d{2}))?/);
+            let tsMs = NaN;
+            if (dtMatch) {
+                tsMs = Date.UTC(
+                    parseInt(dtMatch[1], 10),
+                    parseInt(dtMatch[2], 10) - 1,
+                    parseInt(dtMatch[3], 10),
+                    parseInt(dtMatch[4], 10),
+                    parseInt(dtMatch[5], 10),
+                    dtMatch[6] ? parseInt(dtMatch[6], 10) : 0
+                ) - (5.5 * 3600 * 1000);
+            } else {
+                tsMs = new Date(rawTs).getTime();
+            }
+
+            if (!isNaN(tsMs) && tsMs >= recentCutoffMs && tsMs <= nowBuffer) {
+                recentPunches.push(item);
+            } else if (!isNaN(tsMs) && tsMs < recentCutoffMs) {
+                skippedHistorical++;
+            } else {
+                recentPunches.push(item);
+            }
+        }
+
+        if (recentPunches.length === 0) {
+            return res.status(200).json({
+                success: true,
+                message: `Skipped ${skippedHistorical} historical punch(es) older than 35 days.`,
+                skippedHistorical,
+                processedPunches: 0
+            });
+        }
+
         const [users, { userShiftMap, defaultShift }] = await Promise.all([
             User.find({}).select("_id employeeId biometricEnrollNumber firstName lastName fullName").lean(),
             preloadEmployeeShiftMap()
@@ -1629,9 +1673,8 @@ export const syncBiometricPunches = async (req, res) => {
         const userPunchesMap = new Map();
         let skippedUnknownUsers = 0;
         let rejectedFuturePunches = 0;
-        const nowBuffer = Date.now() + 30 * 60 * 1000;
 
-        for (const item of rawPunches) {
+        for (const item of recentPunches) {
             const rawId = item.enrollNumber ?? item.userId ?? item.employeeId ?? item.employeeCode ?? item.empCode ?? item.empId ?? item.id ?? item.EnrollNumber;
             if (rawId === undefined || rawId === null) continue;
 
