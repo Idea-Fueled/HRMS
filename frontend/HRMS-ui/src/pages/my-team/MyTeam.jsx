@@ -1063,7 +1063,12 @@ const TeamLogAuditModal = ({ isOpen, onClose, row, memberName, historyList = [],
 
         if (nextRecord && Array.isArray(nextRecord.logs)) {
             nextRecord.logs.forEach(nl => {
-                if (nl.timestamp && getPunchShiftDateStr(nl.timestamp, isFlexShift, activeShift) === targetDateStr) {
+                if (!nl.timestamp) return;
+                const istTime = new Date(nl.timestamp).toLocaleTimeString("en-US", { timeZone: "Asia/Kolkata", hour12: false });
+                const [nh, nm] = istTime.split(":").map(Number);
+                const nextPunchMins = ((nh || 0) % 24) * 60 + (nm || 0);
+                // Strictly only pull overnight early-morning punches (12:00 AM - 07:30 AM IST), never next day's midday/afternoon punches
+                if (nextPunchMins < 450 && getPunchShiftDateStr(nl.timestamp, isFlexShift, activeShift) === targetDateStr) {
                     const exists = rawLogs.some(rl => Math.abs(new Date(rl.timestamp).getTime() - new Date(nl.timestamp).getTime()) < 2000);
                     if (!exists) {
                         rawLogs.push(nl);
