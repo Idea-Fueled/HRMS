@@ -115,7 +115,7 @@ export const applyLeave = async (req, res) => {
         const callerId = req.user?.id || req.user?.userId;
         const callerRole = (req.user?.role || "").toLowerCase();
         const callerEmail = (req.user?.email || "").toLowerCase();
-        const globalAdminEmails = ["rishabhloomba860@gmail.com", "esha@ideafueled.com", "prashant.kumar@ideafueled.com"];
+        const globalAdminEmails = ["rishabhloomba860@gmail.com", "esha@ideafueled.com", "prashant.kumar@ideafueled.com", "prashant@ideafueled.com", "puneet@ideafueled.com"];
         const isGlobalOrAdmin = callerRole === "global_admin" || callerRole === "admin" || callerRole === "management" || globalAdminEmails.includes(callerEmail);
 
         if (callerId && employeeId && callerId.toString() !== employeeId.toString()) {
@@ -592,7 +592,7 @@ export const updateLeaveBalance = async (req, res) => {
     try {
         const callerRole = (req.user?.role || "").toLowerCase();
         const callerEmail = (req.user?.email || "").toLowerCase();
-        const globalAdminEmails = ["rishabhloomba860@gmail.com", "esha@ideafueled.com", "prashant.kumar@ideafueled.com"];
+        const globalAdminEmails = ["rishabhloomba860@gmail.com", "esha@ideafueled.com", "prashant.kumar@ideafueled.com", "prashant@ideafueled.com", "puneet@ideafueled.com"];
         const isGlobalOrAdmin = callerRole === "global_admin" || callerRole === "admin" || callerRole === "management" || globalAdminEmails.includes(callerEmail);
 
         if (!isGlobalOrAdmin) {
@@ -857,7 +857,7 @@ export const cancelLeave = async (req, res) => {
         const callerId = req.user?.id || req.user?.userId;
         const callerRole = (req.user?.role || "").toLowerCase();
         const callerEmail = (req.user?.email || "").toLowerCase();
-        const globalAdminEmails = ["rishabhloomba860@gmail.com", "esha@ideafueled.com", "prashant.kumar@ideafueled.com"];
+        const globalAdminEmails = ["rishabhloomba860@gmail.com", "esha@ideafueled.com", "prashant.kumar@ideafueled.com", "prashant@ideafueled.com", "puneet@ideafueled.com"];
         const isGlobalAdmin = callerRole === "global_admin" || callerRole === "admin" || callerRole === "management" || globalAdminEmails.includes(callerEmail);
 
         const leave = await Leave.findById(id);

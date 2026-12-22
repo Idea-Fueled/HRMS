@@ -1998,11 +1998,12 @@ const LeaveHistorySection = ({
         }
     }, [filteredHistory.length, totalPages, currentPage]);
 
-    const user = JSON.parse(sessionStorage.getItem("user") || localStorage.getItem("user") || "null");
-    const userRole = (user?.role || "").toLowerCase();
+    const { user: authUser } = useAuth();
+    const user = authUser || JSON.parse(sessionStorage.getItem("user") || localStorage.getItem("user") || "null");
+    const userRole = (user?.role || user?.userRole || "").toLowerCase();
     const userEmail = (user?.email || "").toLowerCase();
     const isGlobalAdmin = userRole === "global_admin" || userRole === "admin" || userRole === "management" ||
-        ["rishabhloomba860@gmail.com", "esha@ideafueled.com", "prashant.kumar@ideafueled.com"].includes(userEmail);
+        ["rishabhloomba860@gmail.com", "esha@ideafueled.com", "prashant.kumar@ideafueled.com", "prashant@ideafueled.com", "puneet@ideafueled.com"].includes(userEmail);
     const requesterName = user?.fullName || "";
 
     return (
@@ -2550,11 +2551,12 @@ const ApplyLeaveModal = ({ isOpen, onClose, onSubmitSuccess, initialLeaveType = 
 
     const isPartial = leaveType === "partial_leave";
 
-    const user = JSON.parse(sessionStorage.getItem("user") || localStorage.getItem("user") || "null");
-    const userRole = (user?.role || "").toLowerCase();
+    const { user: authUser } = useAuth();
+    const user = authUser || JSON.parse(sessionStorage.getItem("user") || localStorage.getItem("user") || "null");
+    const userRole = (user?.role || user?.userRole || "").toLowerCase();
     const userEmail = (user?.email || "").toLowerCase();
     const isGlobalAdmin = userRole === "global_admin" || userRole === "admin" || userRole === "management" ||
-        ["rishabhloomba860@gmail.com", "esha@ideafueled.com", "prashant.kumar@ideafueled.com"].includes(userEmail);
+        ["rishabhloomba860@gmail.com", "esha@ideafueled.com", "prashant.kumar@ideafueled.com", "prashant@ideafueled.com", "puneet@ideafueled.com"].includes(userEmail);
     const isProbationOrIntern = () => {
         if (!user) return false;
         const role = (user.role || "").toLowerCase();
@@ -3320,11 +3322,12 @@ const RequestCompOffCreditModal = ({ isOpen, onClose, onSubmitSuccess }) => {
             curr.setDate(curr.getDate() + 1);
         }
 
-        const user = JSON.parse(sessionStorage.getItem("user") || localStorage.getItem("user") || "null");
-    const userRole = (user?.role || "").toLowerCase();
+        const { user: authUser } = useAuth();
+    const user = authUser || JSON.parse(sessionStorage.getItem("user") || localStorage.getItem("user") || "null");
+    const userRole = (user?.role || user?.userRole || "").toLowerCase();
     const userEmail = (user?.email || "").toLowerCase();
     const isGlobalAdmin = userRole === "global_admin" || userRole === "admin" || userRole === "management" ||
-        ["rishabhloomba860@gmail.com", "esha@ideafueled.com", "prashant.kumar@ideafueled.com"].includes(userEmail);
+        ["rishabhloomba860@gmail.com", "esha@ideafueled.com", "prashant.kumar@ideafueled.com", "prashant@ideafueled.com", "puneet@ideafueled.com"].includes(userEmail);
         const employeeId = user?._id || user?.id;
         if (!employeeId) {
             toast.error("Session expired. Please sign in again.");

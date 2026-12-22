@@ -208,6 +208,7 @@ export const getFiles = async (req, res) => {
 
         // User can only see files they uploaded OR files shared with them
         if (filter === "shared") {
+            query.uploadedBy = { $ne: userId };
             query["sharedWith.user"] = userId;
         } else if (filter === "my") {
             query.uploadedBy = userId;
@@ -986,7 +987,7 @@ export const permanentDeleteFile = async (req, res) => {
 };
 
 /**
- * Count today's new files (uploaded today or shared with current user today in IST)
+ * Count newly shared files for current user (since `req.query.since` or start of today IST)
  */
 export const getTodayNewFilesCount = async (req, res) => {
     try {
@@ -996,12 +997,18 @@ export const getTodayNewFilesCount = async (req, res) => {
         const [y, m, d] = todayIstStr.split("-").map(Number);
         const startOfTodayIst = new Date(Date.UTC(y, m - 1, d, 0, 0, 0) - (5.5 * 3600 * 1000));
 
+        let sinceDate = startOfTodayIst;
+        if (req.query?.since) {
+            const parsedSince = new Date(req.query.since);
+            if (!isNaN(parsedSince.getTime())) {
+                sinceDate = parsedSince;
+            }
+        }
+
         const count = await FileItem.countDocuments({
             isTrashed: { $ne: true },
-            $or: [
-                { uploadedBy: userObjId, createdAt: { $gte: startOfTodayIst } },
-                { sharedWith: { $elemMatch: { user: userObjId, sharedAt: { $gte: startOfTodayIst } } } }
-            ]
+            uploadedBy: { $ne: userObjId },
+            sharedWith: { $elemMatch: { user: userObjId, sharedAt: { $gt: sinceDate } } }
         });
 
         return res.status(200).json({ success: true, count });

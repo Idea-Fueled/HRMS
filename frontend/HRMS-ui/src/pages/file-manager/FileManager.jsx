@@ -22,7 +22,9 @@ import {
     deleteFile,
     getTrashedFiles,
     restoreFile,
-    permanentDeleteFile
+    permanentDeleteFile,
+    getTodayNewFilesCount,
+    markSharedFilesSeen
 } from "../../services/file.service";
 
 import ShareFileModal from "./ShareFileModal";
@@ -100,6 +102,7 @@ const FileManager = () => {
 
     // Filtering & Search
     const [fileFilter, setFileFilter] = useState("all"); // 'all' | 'my' | 'shared'
+    const [sharedNewCount, setSharedNewCount] = useState(0);
     const [selectedCategory, setSelectedCategory] = useState("all");
     const [searchQuery, setSearchQuery] = useState("");
 
@@ -191,6 +194,27 @@ const FileManager = () => {
     useEffect(() => {
         fetchData();
     }, [fetchData]);
+
+    useEffect(() => {
+        const loadSharedCount = async () => {
+            try {
+                const res = await getTodayNewFilesCount();
+                if (res.data?.success) {
+                    setSharedNewCount(Number(res.data.count) || 0);
+                }
+            } catch {}
+        };
+        loadSharedCount();
+        window.addEventListener("hrms:file_manager_updated", loadSharedCount);
+        return () => window.removeEventListener("hrms:file_manager_updated", loadSharedCount);
+    }, [fileFilter]);
+
+    useEffect(() => {
+        if (fileFilter === "shared" && !loading) {
+            markSharedFilesSeen();
+            setSharedNewCount(0);
+        }
+    }, [fileFilter, loading]);
 
     // Open a folder (navigate into it)
     const handleOpenFolder = (folder) => {
@@ -797,6 +821,11 @@ const FileManager = () => {
                         >
                             <Users className="w-3 h-3" />
                             <span>Shared with me</span>
+                            {sharedNewCount > 0 && (
+                                <span className="ml-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center leading-none">
+                                    {sharedNewCount > 99 ? "99+" : sharedNewCount}
+                                </span>
+                            )}
                         </button>
                         {isGlobalAdmin && (
                             <button

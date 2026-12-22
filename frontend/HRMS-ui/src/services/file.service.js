@@ -67,8 +67,29 @@ export const deleteFile = async (id) => {
     return API.delete(`/files/${id}`);
 };
 
+const getSharedSeenStorageKey = () => {
+    try {
+        const u = JSON.parse(sessionStorage.getItem("user") || localStorage.getItem("user") || "null");
+        const uid = u?._id || u?.id || "anon";
+        return `hrms_fm_shared_seen_${uid}`;
+    } catch {
+        return "hrms_fm_shared_seen_anon";
+    }
+};
+
 export const getTodayNewFilesCount = async () => {
-    return API.get("/files/today-count");
+    let since = null;
+    try {
+        since = localStorage.getItem(getSharedSeenStorageKey());
+    } catch {}
+    return API.get("/files/today-count", { params: since ? { since } : {} });
+};
+
+export const markSharedFilesSeen = () => {
+    try {
+        localStorage.setItem(getSharedSeenStorageKey(), new Date().toISOString());
+        window.dispatchEvent(new Event("hrms:file_manager_updated"));
+    } catch {}
 };
 
 export const getTrashedFiles = async () => {
