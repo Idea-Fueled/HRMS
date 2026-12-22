@@ -347,10 +347,18 @@ export const createEmployee = async (req, res) => {
             panNumber: panNumber || "",
             salaryStructure: salaryStructure || { ctc: 0, basic: 0, hra: 0, medicalAllowance: 0, conveyanceAllowance: 0, specialAllowance: 0, otherAllowances: 0 },
             leaveBalance: {
-                casual: { total: casualLeave !== undefined ? Number(casualLeave) : 8, used: 0, pending: 0 },
-                sick: { total: sickLeave !== undefined ? Number(sickLeave) : 6, used: 0, pending: 0 },
-                earned: { total: earnedLeave !== undefined ? Number(earnedLeave) : 20, used: 0, pending: 0 },
-                compOff: { total: (compOffLeave !== undefined ? compOffLeave : compOff) !== undefined ? Number(compOffLeave || compOff) : 0, used: 0, pending: 0 }
+                casual: { total: casualLeave !== undefined && casualLeave !== "" && Number.isFinite(Number(casualLeave)) ? Number(casualLeave) : 8, used: 0, pending: 0 },
+                sick: { total: sickLeave !== undefined && sickLeave !== "" && Number.isFinite(Number(sickLeave)) ? Number(sickLeave) : 6, used: 0, pending: 0 },
+                earned: { total: earnedLeave !== undefined && earnedLeave !== "" && Number.isFinite(Number(earnedLeave)) ? Number(earnedLeave) : 20, used: 0, pending: 0 },
+                compOff: {
+                    total: (() => {
+                        const rawCompOff = compOffLeave !== undefined ? compOffLeave : compOff;
+                        const parsed = rawCompOff !== undefined && rawCompOff !== null && rawCompOff !== "" ? Number(rawCompOff) : 0;
+                        return Number.isFinite(parsed) ? parsed : 0;
+                    })(),
+                    used: 0,
+                    pending: 0
+                }
             },
             status: status || "active",
             permissions: resolvedPermissions
@@ -544,11 +552,14 @@ export const updateEmployee = async (req, res) => {
         if (sickLeave !== undefined) employee.leaveBalance.sick.total = Number(sickLeave);
         if (earnedLeave !== undefined) employee.leaveBalance.earned.total = Number(earnedLeave);
         const resolvedCompOff = compOffLeave !== undefined ? compOffLeave : compOff;
-        if (resolvedCompOff !== undefined) {
-            if (!employee.leaveBalance.compOff) {
-                employee.leaveBalance.compOff = { total: 0, used: 0, pending: 0 };
+        if (resolvedCompOff !== undefined && resolvedCompOff !== null && resolvedCompOff !== "") {
+            const parsedCompOff = Number(resolvedCompOff);
+            if (Number.isFinite(parsedCompOff)) {
+                if (!employee.leaveBalance.compOff) {
+                    employee.leaveBalance.compOff = { total: 0, used: 0, pending: 0 };
+                }
+                employee.leaveBalance.compOff.total = parsedCompOff;
             }
-            employee.leaveBalance.compOff.total = Number(resolvedCompOff);
         }
 
         // Update password if provided

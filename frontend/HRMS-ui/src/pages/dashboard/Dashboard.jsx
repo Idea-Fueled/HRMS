@@ -1640,9 +1640,10 @@ const PeopleEventsCard = ({ events }) => {
         });
     };
 
-    const handleWishSent = (recipientId) => {
+    const handleWishSent = (recipientId, eventType) => {
+        const wishKey = eventType ? `${eventType}_${recipientId}` : recipientId;
         setWishedIds((prev) => {
-            const next = prev.includes(recipientId) ? prev : [...prev, recipientId];
+            const next = prev.includes(wishKey) ? prev : [...prev, wishKey];
             try {
                 localStorage.setItem("hrms_wished_events", JSON.stringify(next));
             } catch {}
@@ -1663,7 +1664,7 @@ const PeopleEventsCard = ({ events }) => {
             ) : (
                 bdays.map((b) => {
                     const isToday = b.daysRemaining === 0;
-                    const isWished = wishedIds.includes(b._id);
+                    const isWished = wishedIds.includes(`birthday_${b._id}`);
                     return (
                         <div key={b._id} className="flex items-center justify-between py-2 border-b border-[#F9FAFB] last:border-0">
                             <div className="flex items-center gap-2.5">
@@ -1706,7 +1707,7 @@ const PeopleEventsCard = ({ events }) => {
                 </div>
             ) : (
                 annivs.map((a) => {
-                    const isWished = wishedIds.includes(a._id);
+                    const isWished = wishedIds.includes(`anniversary_${a._id}`);
                     return (
                         <div key={a._id} className="flex items-center gap-3 p-3 bg-amber-50/20 border border-amber-100/50 rounded-[12px]">
                             <Avatar name={a.fullName} src={a.profilePicture || null} size="w-9 h-9" textSize="text-xs" />
@@ -1753,7 +1754,7 @@ const PeopleEventsCard = ({ events }) => {
                     const displayDays = daysAgo < 0
                         ? `${Math.abs(daysAgo)} days ago`
                         : (daysAgo === 0 ? "Today" : `in ${daysAgo} days`);
-                    const isWished = wishedIds.includes(j._id);
+                    const isWished = wishedIds.includes(`new_joinee_${j._id}`);
                     return (
                         <div key={j._id} className="flex items-center gap-3 p-3 bg-blue-50/20 border border-blue-100/50 rounded-[12px]">
                             <Avatar name={j.fullName} src={j.profilePicture || null} size="w-9 h-9" textSize="text-xs" />

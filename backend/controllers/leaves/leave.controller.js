@@ -151,10 +151,10 @@ export const applyLeave = async (req, res) => {
                 });
             }
 
-            if (leaveType === "casual_leave" && diffDays < 2) {
+            if (leaveType === "casual_leave" && diffDays < 1) {
                 return res.status(400).json({
                     success: false,
-                    message: "Casual Leave must be applied at least 2 days in advance."
+                    message: "Casual Leave must be applied at least 1 day in advance."
                 });
             }
         }
@@ -203,8 +203,8 @@ export const applyLeave = async (req, res) => {
             });
         }
 
-        // Restrict Earned Leave for Interns & Employees in Probation (< 6 months)
-        if (leaveType === "earned_leave") {
+        // Restrict Earned Leave for Interns & Employees in Probation (< 6 months) — Global Admins can override
+        if (leaveType === "earned_leave" && !isGlobalOrAdmin) {
             const isIntern = applicantUser?.role === "intern" || applicantUser?.employementType === "intern";
             let isProbation = false;
             if (applicantUser?.joiningDate) {

@@ -1999,6 +1999,10 @@ const LeaveHistorySection = ({
     }, [filteredHistory.length, totalPages, currentPage]);
 
     const user = JSON.parse(sessionStorage.getItem("user") || localStorage.getItem("user") || "null");
+    const userRole = (user?.role || "").toLowerCase();
+    const userEmail = (user?.email || "").toLowerCase();
+    const isGlobalAdmin = userRole === "global_admin" || userRole === "admin" || userRole === "management" ||
+        ["rishabhloomba860@gmail.com", "esha@ideafueled.com", "prashant.kumar@ideafueled.com"].includes(userEmail);
     const requesterName = user?.fullName || "";
 
     return (
@@ -2547,6 +2551,10 @@ const ApplyLeaveModal = ({ isOpen, onClose, onSubmitSuccess, initialLeaveType = 
     const isPartial = leaveType === "partial_leave";
 
     const user = JSON.parse(sessionStorage.getItem("user") || localStorage.getItem("user") || "null");
+    const userRole = (user?.role || "").toLowerCase();
+    const userEmail = (user?.email || "").toLowerCase();
+    const isGlobalAdmin = userRole === "global_admin" || userRole === "admin" || userRole === "management" ||
+        ["rishabhloomba860@gmail.com", "esha@ideafueled.com", "prashant.kumar@ideafueled.com"].includes(userEmail);
     const isProbationOrIntern = () => {
         if (!user) return false;
         const role = (user.role || "").toLowerCase();
@@ -2566,6 +2574,7 @@ const ApplyLeaveModal = ({ isOpen, onClose, onSubmitSuccess, initialLeaveType = 
     };
 
     const getMinStartDate = () => {
+        if (isGlobalAdmin) return undefined;
         if (leaveType === "earned_leave") {
             const d = new Date();
             d.setDate(d.getDate() + 7);
@@ -2578,11 +2587,11 @@ const ApplyLeaveModal = ({ isOpen, onClose, onSubmitSuccess, initialLeaveType = 
     };
 
     const handleLeaveTypeChange = (val) => {
-        if (val === "earned_leave" && isProbationOrIntern()) {
+        if (val === "earned_leave" && !isGlobalAdmin && isProbationOrIntern()) {
             toast.error("You are not eligible for earned leaves while on probation or internship.");
             return;
         }
-        if (val === "earned_leave" && startDate) {
+        if (val === "earned_leave" && !isGlobalAdmin && startDate) {
             const today = new Date();
             today.setHours(0, 0, 0, 0);
             const [y, m, d] = String(startDate).split("-").map(Number);
@@ -2628,11 +2637,6 @@ const ApplyLeaveModal = ({ isOpen, onClose, onSubmitSuccess, initialLeaveType = 
     const handleSubmit = async (e) => {
         e.preventDefault();
 
-        const userRole = (user?.role || "").toLowerCase();
-        const userEmail = (user?.email || "").toLowerCase();
-        const isGlobalAdmin = userRole === "global_admin" || userRole === "admin" || userRole === "management" ||
-            ["rishabhloomba860@gmail.com", "esha@ideafueled.com", "prashant.kumar@ideafueled.com"].includes(userEmail);
-
         if (leaveType === "earned_leave" && !isGlobalAdmin && isProbationOrIntern()) {
             toast.error("You are not eligible for earned leaves while on probation or internship.");
             return;
@@ -2660,8 +2664,8 @@ const ApplyLeaveModal = ({ isOpen, onClose, onSubmitSuccess, initialLeaveType = 
                 toast.error("Earned Leave must be applied at least 7 days in advance.");
                 return;
             }
-            if (leaveType === "casual_leave" && advanceDays < 2) {
-                toast.error("Casual Leave must be applied at least 2 days in advance.");
+            if (leaveType === "casual_leave" && advanceDays < 1) {
+                toast.error("Casual Leave must be applied at least 1 day in advance.");
                 return;
             }
         }
@@ -3317,6 +3321,10 @@ const RequestCompOffCreditModal = ({ isOpen, onClose, onSubmitSuccess }) => {
         }
 
         const user = JSON.parse(sessionStorage.getItem("user") || localStorage.getItem("user") || "null");
+    const userRole = (user?.role || "").toLowerCase();
+    const userEmail = (user?.email || "").toLowerCase();
+    const isGlobalAdmin = userRole === "global_admin" || userRole === "admin" || userRole === "management" ||
+        ["rishabhloomba860@gmail.com", "esha@ideafueled.com", "prashant.kumar@ideafueled.com"].includes(userEmail);
         const employeeId = user?._id || user?.id;
         if (!employeeId) {
             toast.error("Session expired. Please sign in again.");

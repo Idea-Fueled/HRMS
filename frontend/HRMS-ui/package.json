@@ -11,6 +11,13 @@
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.1",
+    "@univerjs/preset-sheets-conditional-formatting": "^1.6.3",
+    "@univerjs/preset-sheets-core": "^1.6.3",
+    "@univerjs/preset-sheets-data-validation": "^1.6.3",
+    "@univerjs/preset-sheets-filter": "^1.6.3",
+    "@univerjs/preset-sheets-find-replace": "^1.6.3",
+    "@univerjs/preset-sheets-sort": "^1.6.3",
+    "@univerjs/presets": "^1.6.3",
     "axios": "^1.18.1",
     "html2canvas": "^1.4.1",
     "jspdf": "^4.2.1",

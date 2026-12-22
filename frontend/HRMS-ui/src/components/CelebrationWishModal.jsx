@@ -91,7 +91,7 @@ const CelebrationWishModal = ({ isOpen, onClose, data, onWishSent }) => {
             if (res.data?.success) {
                 toast.success(res.data.message || `Wish sent to ${recipient.fullName}! 🎉`);
                 if (onWishSent) {
-                    onWishSent(recipient._id);
+                    onWishSent(recipient._id, eventType);
                 }
                 onClose();
             } else {
