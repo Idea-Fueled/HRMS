@@ -3770,7 +3770,7 @@ const LogAuditModal = ({ isOpen, onClose, row, todayAttendance, historyList = []
         }
     }
 
-    const buildPairs = (logsList, defaultIn = "10:00 AM", activeLabel = "Active") => {
+    const buildPairs = (logsList, defaultIn = "10:00 AM", activeLabel = "Active", isPastDay = false) => {
         const pairs = [];
         if (logsList.length > 0) {
             const sorted = [...logsList].sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
@@ -3809,8 +3809,8 @@ const LogAuditModal = ({ isOpen, onClose, row, todayAttendance, historyList = []
             if (currentIn) {
                 pairs.push({
                     in: currentIn,
-                    out: activeLabel,
-                    isWorking: true
+                    out: isPastDay ? "Missed Out" : activeLabel,
+                    isWorking: !isPastDay
                 });
             }
         }
@@ -3842,8 +3842,9 @@ const LogAuditModal = ({ isOpen, onClose, row, todayAttendance, historyList = []
         }
     });
 
-    const biometricPairs = buildPairs(biometricLogs, row?.timeStr || "10:00 AM", "Active / In Office");
-    const webPairs = buildPairs(webLogs, "—", "Active / Working Remotely");
+    const isPastDay = Boolean(targetDateStr && targetDateStr < todayIstStr);
+    const biometricPairs = buildPairs(biometricLogs, row?.timeStr || "10:00 AM", "Active / In Office", isPastDay);
+    const webPairs = buildPairs(webLogs, "—", "Active / Working Remotely", isPastDay);
 
     const shiftDisplay = (() => {
         const s = assignedShift || row?.assignedShift || todayAttendance?.assignedShift;
