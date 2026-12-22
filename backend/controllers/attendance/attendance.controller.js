@@ -90,6 +90,18 @@ export const clockIn = async (req, res) => {
                 ],
             });
         } else {
+            // Prevent duplicate consecutive web/wfh clock-in while already clocked in
+            const webLogs = (attendance.logs || [])
+                .filter(l => (l.source === "web" || l.source === "wfh"))
+                .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+            const lastWebLog = webLogs.length > 0 ? webLogs[webLogs.length - 1] : null;
+            if (attendance.isWebClockedIn || (lastWebLog && lastWebLog.action === "clock_in")) {
+                return res.status(400).json({
+                    success: false,
+                    message: "You are already clocked in. Please clock out before clocking in again.",
+                });
+            }
+
             // Calculate break time if there was a previous clock_out
             const lastOut = attendance.lastClockOut || (attendance.logs.length > 0 && attendance.logs[attendance.logs.length - 1].action === "clock_out" ? attendance.logs[attendance.logs.length - 1].timestamp : null);
             if (lastOut) {
@@ -550,6 +562,18 @@ export const clockOut = async (req, res) => {
             return res.status(404).json({
                 success: false,
                 message: "Attendance record not found",
+            });
+        }
+
+        // Prevent duplicate consecutive web/wfh clock-out when not currently clocked in
+        const webLogsForOut = (attendance.logs || [])
+            .filter(l => (l.source === "web" || l.source === "wfh"))
+            .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+        const lastWebLogForOut = webLogsForOut.length > 0 ? webLogsForOut[webLogsForOut.length - 1] : null;
+        if (!attendance.isWebClockedIn && (!lastWebLogForOut || lastWebLogForOut.action !== "clock_in")) {
+            return res.status(400).json({
+                success: false,
+                message: "You are not currently clocked in.",
             });
         }
 
