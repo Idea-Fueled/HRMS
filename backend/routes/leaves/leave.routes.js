@@ -1,4 +1,5 @@
 import express from "express";
+import { isAuthenticated } from "../../middlewares/auth.middleware.js";
 import {
     applyLeave,
     getLeaveSummary,
@@ -9,6 +10,8 @@ import {
 } from "../../controllers/leaves/leave.controller.js";
 
 const router = express.Router();
+
+router.use(isAuthenticated);
 
 router.post("/", applyLeave);
 router.post("/request-comp-off-credit", requestCompOffCredit);
