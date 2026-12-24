@@ -73,21 +73,14 @@ export const applyLeave = async (req, res) => {
         } = req.body;
 
         const isPartial = leaveType === "partial_leave";
-        let days = isPartial ? (totalDays || 0.25) : Number(totalDays);
-
-        if (!isPartial && (!days || isNaN(days)) && startDate && endDate) {
-            const start = new Date(startDate);
-            const end = new Date(endDate);
-            const diffTime = Math.abs(end - start);
-            days = Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
-        }
+        const isWfh = leaveType === "wfh";
 
         if (
             !employeeId ||
             !leaveType ||
             !startDate ||
             (!isPartial && !endDate) ||
-            !reason
+            (!isWfh && !reason)
         ) {
             return res.status(400).json({
                 success: false,
@@ -95,7 +88,37 @@ export const applyLeave = async (req, res) => {
             });
         }
 
-        const isHalfDayLeave = !isPartial && days === 0.5;
+        const effectiveReason = (reason && String(reason).trim()) || (isWfh ? "Work From Home Request" : "");
+        if (!effectiveReason) {
+            return res.status(400).json({
+                success: false,
+                message: "Reason is required.",
+            });
+        }
+
+        // Strictly calculate calendar days from startDate and endDate on the server
+        const [sYr, sMo, sDa] = String(startDate).split("T")[0].split("-").map(Number);
+        const [eYr, eMo, eDa] = String(endDate || startDate).split("T")[0].split("-").map(Number);
+        if (!sYr || !sMo || !sDa || !eYr || !eMo || !eDa) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid start or end date.",
+            });
+        }
+        const startUtcDay = Date.UTC(sYr, sMo - 1, sDa);
+        const endUtcDay = Date.UTC(eYr, eMo - 1, eDa);
+        const calendarDays = Math.round((endUtcDay - startUtcDay) / (24 * 3600 * 1000)) + 1;
+        if (!isPartial && calendarDays <= 0) {
+            return res.status(400).json({
+                success: false,
+                message: "End date must be on or after start date.",
+            });
+        }
+
+        const requestedHalfDay = !isPartial && !isWfh && calendarDays === 1 && Number(totalDays) === 0.5;
+        let days = isPartial ? 0.25 : (requestedHalfDay ? 0.5 : calendarDays);
+
+        const isHalfDayLeave = !isPartial && !isWfh && days === 0.5;
         const normalizedHalfSession = isHalfDayLeave ? String(halfDaySession || "").trim() : "";
         if (isHalfDayLeave && !["first_half", "second_half"].includes(normalizedHalfSession)) {
             return res.status(400).json({
@@ -140,14 +163,16 @@ export const applyLeave = async (req, res) => {
             if (diffDays < 0) {
                 return res.status(400).json({
                     success: false,
-                    message: "You cannot apply for leave on a past date. Only Global Admins can apply leaves for past dates."
+                    message: isWfh
+                        ? "You cannot apply for Work From Home on a past date. Only Global Admins can apply for past dates."
+                        : "You cannot apply for leave on a past date. Only Global Admins can apply leaves for past dates."
                 });
             }
 
-            if (leaveType === "earned_leave" && diffDays < 7) {
+            if (leaveType === "earned_leave" && diffDays < 10) {
                 return res.status(400).json({
                     success: false,
-                    message: "Earned Leave must be applied at least 7 days in advance."
+                    message: "Earned Leave must be applied at least 10 days in advance."
                 });
             }
 
@@ -166,41 +191,46 @@ export const applyLeave = async (req, res) => {
         else if (leaveType === "partial_leave") key = "partial";
         else if (leaveType === "comp_off" || leaveType === "comp_off_leave") key = "compOff";
 
-        // Validate available leave balance before creating (cannot apply for more than available balance)
+        // Strictly validate available leave balance before creating (cannot apply for more than available balance)
         if (key && key !== "partial") {
-            const currentTotal = applicantUser.leaveBalance?.[key]?.total ?? 0;
-            if (currentTotal < days) {
+            const currentTotal = Number(applicantUser.leaveBalance?.[key]?.total ?? 0);
+            if (!Number.isFinite(currentTotal) || currentTotal + 1e-9 < days) {
                 const formattedType = leaveType.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
                 return res.status(400).json({
                     success: false,
-                    message: `Insufficient ${formattedType} balance. You have ${currentTotal} day(s) available.`,
+                    message: `Insufficient ${formattedType} balance. You have ${Number.isFinite(currentTotal) ? currentTotal : 0} day(s) available.`,
                 });
             }
         }
 
-        // Strict Check: No overlapping / duplicate leaves on the same day(s) for the employee
-        const startParts = String(startDate).split("T")[0].split("-").map(Number);
-        const reqStart = new Date(startParts[0], startParts[1] - 1, startParts[2], 0, 0, 0, 0);
+        // Strict Check: No overlapping / duplicate leaves on the same day(s) for normal employees.
+        // Global Admins are allowed to apply multiple leaves of different categories on the same day (e.g., 0.5 Casual + 0.5 Unpaid).
+        if (!isGlobalOrAdmin) {
+            const startParts = String(startDate).split("T")[0].split("-").map(Number);
+            const reqStart = new Date(startParts[0], startParts[1] - 1, startParts[2], 0, 0, 0, 0);
 
-        const endParts = String(endDate || startDate).split("T")[0].split("-").map(Number);
-        const reqEnd = new Date(endParts[0], endParts[1] - 1, endParts[2], 23, 59, 59, 999);
+            const endParts = String(endDate || startDate).split("T")[0].split("-").map(Number);
+            const reqEnd = new Date(endParts[0], endParts[1] - 1, endParts[2], 23, 59, 59, 999);
 
-        const overlappingLeave = await Leave.findOne({
-            employeeId,
-            status: { $in: ["pending", "manager_approved", "approved"] },
-            startDate: { $lte: reqEnd },
-            endDate: { $gte: reqStart }
-        }).lean();
+            const overlappingLeave = await Leave.findOne({
+                employeeId,
+                status: { $in: ["pending", "manager_approved", "approved"] },
+                startDate: { $lte: reqEnd },
+                endDate: { $gte: reqStart }
+            }).lean();
 
-        if (overlappingLeave) {
-            const overlapType = (overlappingLeave.leaveType || "").replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
-            const overlapStart = new Date(overlappingLeave.startDate).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
-            const overlapEnd = new Date(overlappingLeave.endDate).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
-            const overlapRange = overlapStart === overlapEnd ? overlapStart : `${overlapStart} to ${overlapEnd}`;
-            return res.status(400).json({
-                success: false,
-                message: `Cannot apply: A ${overlapType} request (${overlappingLeave.status}) already exists on ${overlapRange}. Only one leave per day is allowed.`
-            });
+            if (overlappingLeave) {
+                const overlapType = overlappingLeave.leaveType === "wfh"
+                    ? "Work From Home"
+                    : (overlappingLeave.leaveType || "").replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+                const overlapStart = new Date(overlappingLeave.startDate).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+                const overlapEnd = new Date(overlappingLeave.endDate).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+                const overlapRange = overlapStart === overlapEnd ? overlapStart : `${overlapStart} to ${overlapEnd}`;
+                return res.status(400).json({
+                    success: false,
+                    message: `Cannot apply: A ${overlapType} request (${overlappingLeave.status}) already exists on ${overlapRange}. Only one request per day is allowed.`
+                });
+            }
         }
 
         // Restrict Earned Leave for Interns & Employees in Probation (< 6 months) — Global Admins can override
@@ -219,23 +249,6 @@ export const applyLeave = async (req, res) => {
                 return res.status(400).json({
                     success: false,
                     message: "You are not eligible for earned leaves while on probation or internship.",
-                });
-            }
-
-            // Earned Leave must be applied at least 7 days in advance
-            const today = new Date();
-            today.setHours(0, 0, 0, 0);
-            const [y, m, d] = String(startDate).split("T")[0].split("-").map(Number);
-            const reqStart = new Date(y, m - 1, d);
-            reqStart.setHours(0, 0, 0, 0);
-
-            const diffTime = reqStart.getTime() - today.getTime();
-            const advanceDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
-
-            if (advanceDays < 7) {
-                return res.status(400).json({
-                    success: false,
-                    message: "Earned leave must be applied at least 7 days in advance.",
                 });
             }
         }
@@ -270,7 +283,7 @@ export const applyLeave = async (req, res) => {
             partialMinutes: isPartial ? (Number(partialMinutes) || 120) : 0,
             partialTiming: isPartial ? (partialTiming || "Leaving Early") : "",
             halfDaySession: normalizedHalfSession,
-            reason,
+            reason: effectiveReason,
         });
 
         // Deduct specific days immediately from leaveBalance.total and track in pending
@@ -291,9 +304,9 @@ export const applyLeave = async (req, res) => {
             await applicantUser.save();
         }
 
-        // Dispatch notification emails to Notify list, Reporting Manager, and Global Admins
+        // Dispatch notification emails to Notify list, Reporting Manager, Dotted Manager, Assigned HR, and Global Admins
         try {
-            const applicant = await User.findById(employeeId).populate("managerId").populate("department");
+            const applicant = await User.findById(employeeId).populate("managerId").populate("dottedManagerId").populate("department");
             const applicantName = applicant?.fullName || `${applicant?.firstName || ''} ${applicant?.lastName || ''}`.trim() || "Employee";
             const applicantEmpId = applicant?.employeeId || "—";
             const applicantDept = applicant?.department?.name || applicant?.department || "General";
@@ -308,21 +321,46 @@ export const applyLeave = async (req, res) => {
             } else if (applicant?.managerId) {
                 recipientUserIds.add(applicant.managerId.toString());
             }
-            const globalAdmins = await User.find({ role: { $in: ["global_admin", "admin"] } }).select("_id email fullName role");
+            if (applicant?.dottedManagerId?._id) {
+                recipientUserIds.add(applicant.dottedManagerId._id.toString());
+            } else if (applicant?.dottedManagerId) {
+                recipientUserIds.add(applicant.dottedManagerId.toString());
+            }
+            const globalAdmins = await User.find({
+                $or: [
+                    { role: { $in: ["global_admin", "admin", "management"] } },
+                    { email: { $in: globalAdminEmails } }
+                ]
+            }).select("_id email fullName role");
             globalAdmins.forEach(ga => recipientUserIds.add(ga._id.toString()));
+
+            // Also notify any HR to whom this employee is assigned (via visibleEmployees)
+            const assignedHrs = await User.find({
+                role: "hr",
+                visibleEmployees: applicant._id
+            }).select("_id email fullName role");
+            assignedHrs.forEach(hr => recipientUserIds.add(hr._id.toString()));
 
             recipientUserIds.delete(employeeId.toString());
 
             const recipients = await User.find({ _id: { $in: Array.from(recipientUserIds) } });
-            const formattedLeaveType = isPartial ? "Partial Leave (2 Hours)" : leaveType.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
-            const subject = `${formattedLeaveType} Application: ${applicantName} (${applicantEmpId})`;
-            const snippet = `${applicantName} has applied for ${formattedLeaveType} on ${new Date(startDate).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}.`;
+            const formattedLeaveType = isWfh
+                ? "Work From Home"
+                : isPartial
+                ? "Partial Leave (2 Hours)"
+                : leaveType.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+            const subject = isWfh
+                ? `Work From Home Request: ${applicantName} (${applicantEmpId})`
+                : `${formattedLeaveType} Application: ${applicantName} (${applicantEmpId})`;
+            const snippet = isWfh
+                ? `${applicantName} has requested Work From Home on ${new Date(startDate).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}.`
+                : `${applicantName} has applied for ${formattedLeaveType} on ${new Date(startDate).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}.`;
 
             const emailHtml = `
                 <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 600px; margin: 0 auto; background: #ffffff; border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden;">
-                    <div style="background: linear-gradient(135deg, #2D79C7 0%, #1F5EA8 100%); padding: 24px; color: #ffffff;">
-                        <h2 style="margin: 0; font-size: 20px; font-weight: 700;">${formattedLeaveType} Application</h2>
-                        <p style="margin: 6px 0 0 0; opacity: 0.85; font-size: 13px;">Employee has applied for ${isPartial ? 'partial day off' : 'leave'}.</p>
+                    <div style="background: linear-gradient(135deg, ${isWfh ? '#4F46E5 0%, #3730A3 100%' : '#2D79C7 0%, #1F5EA8 100%'}); padding: 24px; color: #ffffff;">
+                        <h2 style="margin: 0; font-size: 20px; font-weight: 700;">${isWfh ? 'Work From Home Request' : `${formattedLeaveType} Application`}</h2>
+                        <p style="margin: 6px 0 0 0; opacity: 0.85; font-size: 13px;">${isWfh ? 'Employee has submitted a Work From Home request awaiting approval.' : `Employee has applied for ${isPartial ? 'partial day off' : 'leave'}.`}</p>
                     </div>
                     
                     <div style="padding: 24px;">
@@ -330,7 +368,7 @@ export const applyLeave = async (req, res) => {
                             Hello,
                         </p>
                         <p style="font-size: 14px; color: #374151;">
-                            <strong>${applicantName}</strong> has submitted an application for <strong>${formattedLeaveType}</strong>.
+                            <strong>${applicantName}</strong> has submitted ${isWfh ? 'a request for <strong>Work From Home</strong>' : `an application for <strong>${formattedLeaveType}</strong>`}.
                         </p>
 
                         <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; padding: 16px; margin: 20px 0;">
@@ -352,8 +390,8 @@ export const applyLeave = async (req, res) => {
                                     <td style="padding: 6px 0; color: #1E293B;">${applicantDesignation}</td>
                                 </tr>
                                 <tr>
-                                    <td style="padding: 6px 0; color: #64748B; font-weight: 600;">Leave Type:</td>
-                                    <td style="padding: 6px 0; color: #2D79C7; font-weight: 700;">${formattedLeaveType}</td>
+                                    <td style="padding: 6px 0; color: #64748B; font-weight: 600;">${isWfh ? 'Request Type:' : 'Leave Type:'}</td>
+                                    <td style="padding: 6px 0; color: ${isWfh ? '#4F46E5' : '#2D79C7'}; font-weight: 700;">${formattedLeaveType}</td>
                                 </tr>
                                 <tr>
                                     <td style="padding: 6px 0; color: #64748B; font-weight: 600;">Dates:</td>
@@ -364,14 +402,14 @@ export const applyLeave = async (req, res) => {
                                     <td style="padding: 6px 0; color: #1E293B; font-weight: 700;">${days} Day(s)${isPartial ? ' (2 Hours Fixed)' : ''}</td>
                                 </tr>
                                 <tr>
-                                    <td style="padding: 6px 0; color: #64748B; font-weight: 600; vertical-align: top;">Reason:</td>
-                                    <td style="padding: 6px 0; color: #1E293B; white-space: pre-line;">${reason}</td>
+                                    <td style="padding: 6px 0; color: #64748B; font-weight: 600; vertical-align: top;">${isWfh ? 'Work Plan / Note:' : 'Reason:'}</td>
+                                    <td style="padding: 6px 0; color: #1E293B; white-space: pre-line;">${effectiveReason}</td>
                                 </tr>
                             </table>
                         </div>
 
                         <div style="text-align: center; margin-top: 20px;">
-                            <a href="${(process.env.FRONTEND_URL || 'https://hrms.ideafueled.com').replace(/\/$/, '')}/approvals?leaveId=${leave._id}" style="background: #2D79C7; color: #ffffff; text-decoration: none; font-weight: 700; font-size: 13px; padding: 10px 20px; border-radius: 6px; display: inline-block;">
+                            <a href="${(process.env.FRONTEND_URL || 'https://hrms.ideafueled.com').replace(/\/$/, '')}/approvals?leaveId=${leave._id}" style="background: ${isWfh ? '#4F46E5' : '#2D79C7'}; color: #ffffff; text-decoration: none; font-weight: 700; font-size: 13px; padding: 10px 20px; border-radius: 6px; display: inline-block;">
                                 Review &amp; Approve in HRMS
                             </a>
                         </div>
@@ -398,7 +436,9 @@ export const applyLeave = async (req, res) => {
                     body: emailHtml,
                     snippet,
                     priority: "high",
-                    labels: ["Leave", "Notification", "Leave-Request", `LeaveId:${leave._id}`],
+                    labels: isWfh
+                        ? ["WFH", "Attendance", "Notification", "WFH-Request", `LeaveId:${leave._id}`]
+                        : ["Leave", "Notification", "Leave-Request", `LeaveId:${leave._id}`],
                     userStates: [{
                         user: rec._id,
                         email: recEmail,
@@ -430,7 +470,11 @@ export const applyLeave = async (req, res) => {
 
         return res.status(201).json({
             success: true,
-            message: isPartial ? "Partial leave applied successfully." : "Leave applied successfully.",
+            message: isWfh
+                ? "Work From Home request submitted for approval."
+                : isPartial
+                ? "Partial leave applied successfully."
+                : "Leave applied successfully.",
             leave,
         });
     } catch (error) {
@@ -892,40 +936,42 @@ export const cancelLeave = async (req, res) => {
         leave.cancellationReason = req.body?.remarks || (isGlobalAdmin ? "Cancelled by Global Admin" : "Cancelled by employee");
         await leave.save();
 
-        // Refund / credit back deducted days to employee's leave balance
+        // Refund / credit back deducted days to employee's leave balance (skip for WFH which does not consume leave balance)
         const user = await User.findById(leave.employeeId);
         if (user) {
-            let key = "";
-            if (leave.leaveType === "sick_leave") key = "sick";
-            else if (leave.leaveType === "casual_leave") key = "casual";
-            else if (leave.leaveType === "earned_leave") key = "earned";
-            else if (leave.leaveType === "comp_off" || leave.leaveType === "comp_off_leave") key = "compOff";
-            else if (leave.leaveType === "partial_leave") key = "partial";
+            if (leave.leaveType !== "wfh") {
+                let key = "";
+                if (leave.leaveType === "sick_leave") key = "sick";
+                else if (leave.leaveType === "casual_leave") key = "casual";
+                else if (leave.leaveType === "earned_leave") key = "earned";
+                else if (leave.leaveType === "comp_off" || leave.leaveType === "comp_off_leave") key = "compOff";
+                else if (leave.leaveType === "partial_leave") key = "partial";
 
-            const days = Number(leave.totalDays) || 1;
-            if (key && user.leaveBalance && user.leaveBalance[key]) {
-                if (key !== "partial") {
-                    user.leaveBalance[key].total = parseFloat(((user.leaveBalance[key].total || 0) + days).toFixed(1));
-                    if (wasApproved) {
-                        user.leaveBalance[key].used = Math.max(0, parseFloat(((user.leaveBalance[key].used || 0) - days).toFixed(1)));
+                const days = Number(leave.totalDays) || 1;
+                if (key && user.leaveBalance && user.leaveBalance[key]) {
+                    if (key !== "partial") {
+                        user.leaveBalance[key].total = parseFloat(((user.leaveBalance[key].total || 0) + days).toFixed(1));
+                        if (wasApproved) {
+                            user.leaveBalance[key].used = Math.max(0, parseFloat(((user.leaveBalance[key].used || 0) - days).toFixed(1)));
+                        } else {
+                            user.leaveBalance[key].pending = Math.max(0, parseFloat(((user.leaveBalance[key].pending || 0) - days).toFixed(1)));
+                        }
                     } else {
-                        user.leaveBalance[key].pending = Math.max(0, parseFloat(((user.leaveBalance[key].pending || 0) - days).toFixed(1)));
-                    }
-                } else {
-                    if (wasApproved) {
-                        user.leaveBalance.partial.used = Math.max(0, (user.leaveBalance.partial.used || 0) - 1);
-                    } else {
-                        user.leaveBalance.partial.pending = Math.max(0, (user.leaveBalance.partial.pending || 0) - 1);
+                        if (wasApproved) {
+                            user.leaveBalance.partial.used = Math.max(0, (user.leaveBalance.partial.used || 0) - 1);
+                        } else {
+                            user.leaveBalance.partial.pending = Math.max(0, (user.leaveBalance.partial.pending || 0) - 1);
+                        }
                     }
                 }
+                if (wasApproved) {
+                    user.usedLeaves = Math.max(0, parseFloat(((user.usedLeaves || 0) - days).toFixed(1)));
+                } else {
+                    user.pendingLeaves = Math.max(0, parseFloat(((user.pendingLeaves || 0) - days).toFixed(1)));
+                }
+                user.markModified("leaveBalance");
+                await user.save();
             }
-            if (wasApproved) {
-                user.usedLeaves = Math.max(0, parseFloat(((user.usedLeaves || 0) - days).toFixed(1)));
-            } else {
-                user.pendingLeaves = Math.max(0, parseFloat(((user.pendingLeaves || 0) - days).toFixed(1)));
-            }
-            user.markModified("leaveBalance");
-            await user.save();
 
             sendLeaveDecisionNotification({
                 leave,
@@ -938,7 +984,9 @@ export const cancelLeave = async (req, res) => {
 
         return res.status(200).json({
             success: true,
-            message: "Leave request cancelled successfully and days refunded.",
+            message: leave.leaveType === "wfh"
+                ? "Work From Home request cancelled successfully."
+                : "Leave request cancelled successfully and days refunded.",
             leave
         });
     } catch (error) {

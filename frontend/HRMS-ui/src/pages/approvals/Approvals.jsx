@@ -125,17 +125,16 @@ export default function Approvals() {
             setProcessingId(leaveId);
             const res = await updateLeaveStatus(leaveId, status, remarks);
             if (res.data?.success) {
-                if (status === "cancelled") {
-                    toast.success("Leave cancelled successfully and days refunded to employee.");
-                } else if (status === "approved") {
-                    toast.success(
-                        isGlobalAdmin
-                            ? "🟢 Leave request fully approved by Global Admin!"
-                            : "🟢 Approved by Manager. Awaiting final Global Admin approval."
-                    );
-                } else {
-                    toast.success("🔴 Leave request marked as rejected and refunded.");
-                }
+                toast.success(
+                    res.data?.message ||
+                    (status === "cancelled"
+                        ? "Request cancelled successfully."
+                        : status === "approved"
+                        ? (isGlobalAdmin
+                            ? "🟢 Request fully approved by Global Admin!"
+                            : "🟢 Approved by Manager. Awaiting final Global Admin approval.")
+                        : "🔴 Request marked as rejected.")
+                );
 
                 await fetchLeaves(true);
 
@@ -181,6 +180,7 @@ export default function Approvals() {
                 const desig = (req.designation || "").toLowerCase();
                 const reason = (req.reason || "").toLowerCase();
                 const type = (req.type || req.leaveType || "").toLowerCase();
+                const rawType = (req.rawType || "").toLowerCase();
 
                 return (
                     name.includes(q) ||
@@ -188,7 +188,8 @@ export default function Approvals() {
                     dept.includes(q) ||
                     desig.includes(q) ||
                     reason.includes(q) ||
-                    type.includes(q)
+                    type.includes(q) ||
+                    rawType.includes(q)
                 );
             }
 
@@ -215,7 +216,7 @@ export default function Approvals() {
                                 </span>
                             </div>
                             <p className="text-[11px] sm:text-xs text-slate-500 font-medium mt-0.5">
-                                Review, approve, or reject employee leave requests with one-click instant sync
+                                Review, approve, or reject employee leave and Work From Home requests with one-click instant sync
                             </p>
                         </div>
                     </div>
@@ -549,7 +550,13 @@ export default function Approvals() {
 
                                         {/* Metadata Row */}
                                         <div className="flex items-center gap-2 flex-wrap">
-                                            <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-blue-50 text-[#2D79C7] border border-blue-100">
+                                            <span
+                                                className={`inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-extrabold border ${
+                                                    req.rawType === "wfh"
+                                                        ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                                                        : "bg-blue-50 text-[#2D79C7] border-blue-100"
+                                                }`}
+                                            >
                                                 {req.type || req.leaveType || "Leave Application"}
                                             </span>
 
@@ -570,7 +577,7 @@ export default function Approvals() {
                                         {/* Reason Container */}
                                         <div className="p-3 bg-slate-50/90 border border-slate-200/80 rounded-xl">
                                             <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider block mb-1">
-                                                Reason for leave
+                                                {req.rawType === "wfh" ? "Work Plan / Note" : "Reason for leave"}
                                             </span>
                                             <p className="text-xs text-slate-700 font-medium leading-relaxed italic">
                                                 "{req.reason || "No detailed reason provided."}"

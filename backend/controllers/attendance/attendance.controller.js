@@ -938,6 +938,7 @@ export const getAttendanceDashboardSummary = async (req, res) => {
 
         const leaves = await Leave.find({
             status: "approved",
+            leaveType: { $ne: "wfh" },
             startDate: { $lte: endOfDay },
             endDate: { $gte: startOfDay }
         }).populate("employeeId", "firstName lastName fullName employeeId department designation profilePicture role");

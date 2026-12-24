@@ -675,9 +675,10 @@ export const getAwayToday = async (req, res) => {
         const isManager = currentUser?.role === "manager";
         const userDept = currentUser?.department;
 
-        // Find active leaves overlapping with today
+        // Find active leaves overlapping with today (excluding WFH requests)
         const activeLeaves = await Leave.find({
             status: "approved",
+            leaveType: { $ne: "wfh" },
             startDate: { $lte: today },
             endDate: { $gte: today }
         }).populate("employeeId", "fullName designation profilePicture department role reportingManager");

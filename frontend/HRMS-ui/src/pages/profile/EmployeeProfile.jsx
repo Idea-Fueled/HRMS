@@ -4177,7 +4177,7 @@ export const EmployeeProfile = () => {
                 <ApplyLeaveModal
                     isOpen={showApplyLeaveModal}
                     onClose={() => setShowApplyLeaveModal(false)}
-                    onSuccess={() => {
+                    onSubmitSuccess={() => {
                         setShowApplyLeaveModal(false);
                         fetchEmployeeLeaves();
                     }}

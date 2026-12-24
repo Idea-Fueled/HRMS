@@ -110,11 +110,11 @@ export const getTeamSummary = async (req, res) => {
         ] = await Promise.all([
             User.countDocuments(userFilter),
             User.countDocuments(activeUserFilter),
-            Leave.countDocuments({ status: "approved", startDate: { $lte: today }, endDate: { $gte: today }, ...(hrVisibleIds ? { employeeId: { $in: hrVisibleIds } } : {}) }),
+            Leave.countDocuments({ status: "approved", leaveType: { $ne: "wfh" }, startDate: { $lte: today }, endDate: { $gte: today }, ...(hrVisibleIds ? { employeeId: { $in: hrVisibleIds } } : {}) }),
             Attendance.countDocuments({ date: today, workMode: { $regex: /work from home|wfh/i }, ...(hrVisibleIds ? { employeeId: { $in: hrVisibleIds } } : {}) }),
             User.countDocuments({ joiningDate: { $gte: thirtyDaysAgo }, ...userFilter }),
             Leave.countDocuments({ status: "pending", ...(hrVisibleIds ? { employeeId: { $in: hrVisibleIds } } : {}) }),
-            Leave.find({ status: "approved", startDate: { $lte: today }, endDate: { $gte: today }, ...(hrVisibleIds ? { employeeId: { $in: hrVisibleIds } } : {}) })
+            Leave.find({ status: "approved", leaveType: { $ne: "wfh" }, startDate: { $lte: today }, endDate: { $gte: today }, ...(hrVisibleIds ? { employeeId: { $in: hrVisibleIds } } : {}) })
                 .populate("employeeId", "firstName lastName fullName email department designation profilePicture employeeId")
                 .limit(50)
                 .lean(),
@@ -350,6 +350,7 @@ export const getTeamAttendance = async (req, res) => {
         });
         const leavesToday = await Leave.find({
             status: "approved",
+            leaveType: { $ne: "wfh" },
             startDate: { $lte: endOfDay },
             endDate: { $gte: startOfDay },
             employeeId: { $in: activeUserIds }
@@ -534,7 +535,8 @@ export const getTeamLeaves = async (req, res) => {
             const profilePicture = emp ? emp.profilePicture : "";
 
             let displayType = "Casual Leave";
-            if (l.leaveType === "sick_leave") displayType = "Sick Leave";
+            if (l.leaveType === "wfh") displayType = "Work From Home";
+            else if (l.leaveType === "sick_leave") displayType = "Sick Leave";
             else if (l.leaveType === "earned_leave") displayType = "Earned Leave";
             else if (l.leaveType === "unpaid_leave") displayType = "Unpaid Leave";
             else if (l.leaveType === "partial_leave") displayType = "Partial Day";
@@ -595,7 +597,7 @@ export const getTeamLeaves = async (req, res) => {
             Leave.countDocuments({ status: { $in: ["pending", "manager_approved"] }, ...(hrVisibleIds ? { employeeId: { $in: hrVisibleIds } } : {}) }),
             Leave.countDocuments({ status: "approved", ...(hrVisibleIds ? { employeeId: { $in: hrVisibleIds } } : {}) }),
             Leave.countDocuments({ status: { $in: ["rejected", "cancelled"] }, ...(hrVisibleIds ? { employeeId: { $in: hrVisibleIds } } : {}) }),
-            Leave.countDocuments({ status: "approved", startDate: { $lte: today }, endDate: { $gte: today }, ...(hrVisibleIds ? { employeeId: { $in: hrVisibleIds } } : {}) })
+            Leave.countDocuments({ status: "approved", leaveType: { $ne: "wfh" }, startDate: { $lte: today }, endDate: { $gte: today }, ...(hrVisibleIds ? { employeeId: { $in: hrVisibleIds } } : {}) })
         ]);
 
         return res.status(200).json({
@@ -698,13 +700,17 @@ export const sendLeaveDecisionNotification = async ({ leave, applicant, actorId,
         const applicantName = applicant?.fullName || `${applicant?.firstName || ""} ${applicant?.lastName || ""}`.trim() || "Employee";
         const applicantEmpId = applicant?.employeeId || "—";
 
-        const globalAdminEmails = ["rishabhloomba860@gmail.com", "esha@ideafueled.com", "prashant.kumar@ideafueled.com"];
+        const globalAdminEmails = ["rishabhloomba860@gmail.com", "esha@ideafueled.com", "prashant.kumar@ideafueled.com", "prashant@ideafueled.com", "puneet@ideafueled.com"];
         const globalAdmins = await User.find({
             $or: [
                 { role: { $in: ["global_admin", "admin", "management"] } },
                 { email: { $in: globalAdminEmails } }
             ]
         }).select("_id email fullName role").lean();
+
+        const assignedHrs = applicant?._id
+            ? await User.find({ role: "hr", visibleEmployees: applicant._id }).select("_id email fullName role").lean()
+            : [];
 
         const recipientUserIds = new Set();
         // 1. Specific Employee
@@ -716,13 +722,20 @@ export const sendLeaveDecisionNotification = async ({ leave, applicant, actorId,
         globalAdmins.forEach(ga => {
             if (ga?._id) recipientUserIds.add(ga._id.toString());
         });
+        // 4. Assigned HR(s)
+        assignedHrs.forEach(hr => {
+            if (hr?._id) recipientUserIds.add(hr._id.toString());
+        });
 
         const recipients = await User.find({ _id: { $in: Array.from(recipientUserIds) } })
             .select("_id email fullName role")
             .lean();
 
+        const isWfh = leave.leaveType === "wfh";
         const isPartial = leave.leaveType === "partial_leave";
-        const formattedLeaveType = isPartial
+        const formattedLeaveType = isWfh
+            ? "Work From Home"
+            : isPartial
             ? "Partial Leave (2 Hours)"
             : String(leave.leaveType || "Leave").replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
 
@@ -773,7 +786,8 @@ export const sendLeaveDecisionNotification = async ({ leave, applicant, actorId,
             badgeBorder: "#E2E8F0"
         };
 
-        const subject = `Leave ${statusConfig.label}: ${applicantName} (${applicantEmpId}) - ${formattedLeaveType}`;
+        const requestLabel = isWfh ? "Work From Home" : "Leave";
+        const subject = `${requestLabel} ${statusConfig.label}: ${applicantName} (${applicantEmpId})${isWfh ? "" : ` - ${formattedLeaveType}`}`;
         const snippet = `${applicantName}'s ${formattedLeaveType} (${datesDisplay}) has been ${statusConfig.label} by ${actorName}.${note ? ` Note: ${note}` : ""}`;
 
         const cleanNote = (note || "").trim();
@@ -792,7 +806,7 @@ export const sendLeaveDecisionNotification = async ({ leave, applicant, actorId,
         const emailHtml = `
             <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 600px; margin: 0 auto; background-color: #ffffff; border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden;">
                 <div style="background-color: ${statusConfig.headerBg}; border-bottom: 3px solid ${statusConfig.accentColor}; padding: 22px 24px; color: #0F172A;">
-                    <h2 style="margin: 0; font-size: 20px; font-weight: 700; color: #0F172A;">Leave Request ${statusConfig.label}</h2>
+                    <h2 style="margin: 0; font-size: 20px; font-weight: 700; color: #0F172A;">${requestLabel} Request ${statusConfig.label}</h2>
                     <p style="margin: 6px 0 0 0; font-size: 13px; color: #334155; font-weight: 600;">${formattedLeaveType} • ${datesDisplay}</p>
                 </div>
 
@@ -801,7 +815,7 @@ export const sendLeaveDecisionNotification = async ({ leave, applicant, actorId,
                         Hello,
                     </p>
                     <p style="font-size: 14px; color: #374151;">
-                        The leave request for <strong>${applicantName}</strong> (${applicantEmpId}) has been
+                        The ${isWfh ? "Work From Home" : "leave"} request for <strong>${applicantName}</strong> (${applicantEmpId}) has been
                         <span style="display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: ${statusConfig.badgeBg}; color: ${statusConfig.badgeColor}; border: 1px solid ${statusConfig.badgeBorder};">
                             ${statusConfig.label}
                         </span>
@@ -930,6 +944,7 @@ export const updateLeaveStatus = async (req, res) => {
             return res.status(404).json({ success: false, message: "Associated employee not found." });
         }
 
+        const isWfh = leave.leaveType === "wfh";
         let key = "";
         if (leave.leaveType === "sick_leave") key = "sick";
         else if (leave.leaveType === "casual_leave") key = "casual";
@@ -941,8 +956,86 @@ export const updateLeaveStatus = async (req, res) => {
             ? Number(leave.totalDays)
             : 1;
 
-        // HELPER FUNCTIONS FOR BALANCE UPDATES
+        // HELPER: Assign Work From Home in Attendance records for each approved date in [startDate, endDate]
+        const assignWfhAttendanceForLeave = async () => {
+            const startStr = new Date(leave.startDate).toISOString().split("T")[0];
+            const endStr = new Date(leave.endDate || leave.startDate).toISOString().split("T")[0];
+            const [sy, sm, sd] = startStr.split("-").map(Number);
+            const [ey, em, ed] = endStr.split("-").map(Number);
+            let cur = new Date(Date.UTC(sy, sm - 1, sd));
+            const endUtc = new Date(Date.UTC(ey, em - 1, ed));
+
+            while (cur <= endUtc) {
+                const dayUtc = new Date(cur.getTime());
+                const dayStart = new Date(cur.getTime() - 6 * 3600 * 1000);
+                const dayEnd = new Date(cur.getTime() + 18 * 3600 * 1000);
+
+                let att = await Attendance.findOne({
+                    employeeId: leave.employeeId,
+                    $or: [
+                        { date: dayUtc },
+                        { date: { $gte: dayStart, $lte: dayEnd } }
+                    ]
+                }).sort({ date: -1, updatedAt: -1 });
+
+                if (att) {
+                    att.workMode = "Work From Home";
+                    att.wfhMessage = leave.reason || att.wfhMessage || "Work From Home";
+                    if (!att.status || att.status === "absent") att.status = "present";
+                    await att.save();
+                } else {
+                    await Attendance.create({
+                        employeeId: leave.employeeId,
+                        date: dayUtc,
+                        status: "present",
+                        workMode: "Work From Home",
+                        wfhMessage: leave.reason || "Work From Home",
+                        logs: []
+                    });
+                }
+                cur.setUTCDate(cur.getUTCDate() + 1);
+            }
+        };
+
+        // HELPER: Revert WFH Attendance records when an approved WFH is cancelled
+        const revertWfhAttendanceForLeave = async () => {
+            const startStr = new Date(leave.startDate).toISOString().split("T")[0];
+            const endStr = new Date(leave.endDate || leave.startDate).toISOString().split("T")[0];
+            const [sy, sm, sd] = startStr.split("-").map(Number);
+            const [ey, em, ed] = endStr.split("-").map(Number);
+            let cur = new Date(Date.UTC(sy, sm - 1, sd));
+            const endUtc = new Date(Date.UTC(ey, em - 1, ed));
+
+            while (cur <= endUtc) {
+                const dayUtc = new Date(cur.getTime());
+                const dayStart = new Date(cur.getTime() - 6 * 3600 * 1000);
+                const dayEnd = new Date(cur.getTime() + 18 * 3600 * 1000);
+
+                const att = await Attendance.findOne({
+                    employeeId: leave.employeeId,
+                    workMode: "Work From Home",
+                    $or: [
+                        { date: dayUtc },
+                        { date: { $gte: dayStart, $lte: dayEnd } }
+                    ]
+                });
+
+                if (att) {
+                    if ((!att.logs || att.logs.length === 0) && !att.firstClockIn) {
+                        await Attendance.deleteOne({ _id: att._id });
+                    } else {
+                        att.workMode = "Office";
+                        att.wfhMessage = "";
+                        await att.save();
+                    }
+                }
+                cur.setUTCDate(cur.getUTCDate() + 1);
+            }
+        };
+
+        // HELPER FUNCTIONS FOR BALANCE UPDATES (never modify balances for WFH)
         const refundLeaveBalance = (wasFullyApproved = false) => {
+            if (isWfh) return;
             if (key && user.leaveBalance && user.leaveBalance[key]) {
                 if (key !== "partial") {
                     user.leaveBalance[key].total = parseFloat(((user.leaveBalance[key].total || 0) + days).toFixed(1));
@@ -968,6 +1061,7 @@ export const updateLeaveStatus = async (req, res) => {
         };
 
         const finalizeApprovalBalance = () => {
+            if (isWfh) return;
             if (key && user.leaveBalance && user.leaveBalance[key]) {
                 user.leaveBalance[key].pending = Math.max(0, parseFloat(((user.leaveBalance[key].pending || 0) - (key === "partial" ? 1 : days)).toFixed(1)));
                 if (key === "partial") {
@@ -981,19 +1075,23 @@ export const updateLeaveStatus = async (req, res) => {
             user.markModified("leaveBalance");
         };
 
-        // SCENARIO 1: CANCELLATION (Global Admin cancelling an approved or pending leave)
+        // SCENARIO 1: CANCELLATION (Global Admin cancelling an approved or pending leave/WFH)
         if (normalizedStatus === "cancelled") {
             if (!isGlobalAdmin) {
-                return res.status(403).json({ success: false, message: "Unauthorized: Only Global Admins can cancel leaves." });
+                return res.status(403).json({ success: false, message: "Unauthorized: Only Global Admins can cancel requests." });
             }
 
             if (leave.status === "cancelled") {
-                return res.status(400).json({ success: false, message: "This leave request is already cancelled." });
+                return res.status(400).json({ success: false, message: "This request is already cancelled." });
             }
 
             const wasApproved = leave.status === "approved";
-            refundLeaveBalance(wasApproved);
-            await user.save();
+            if (isWfh && wasApproved) {
+                await revertWfhAttendanceForLeave();
+            } else if (!isWfh) {
+                refundLeaveBalance(wasApproved);
+                await user.save();
+            }
 
             leave.status = "cancelled";
             leave.cancelledBy = callerId;
@@ -1011,7 +1109,9 @@ export const updateLeaveStatus = async (req, res) => {
 
             return res.status(200).json({
                 success: true,
-                message: "Leave successfully cancelled and days refunded to employee.",
+                message: isWfh
+                    ? "Work From Home request cancelled successfully."
+                    : "Leave successfully cancelled and days refunded to employee.",
                 leave
             });
         }
@@ -1034,10 +1134,12 @@ export const updateLeaveStatus = async (req, res) => {
                 };
             }
 
-            // If leave was pending, manager_approved, or approved, credit/refund the days back
-            if (["pending", "manager_approved", "approved"].includes(leave.status)) {
+            // If leave was pending, manager_approved, or approved, credit/refund the days back (skip for WFH)
+            if (!isWfh && ["pending", "manager_approved", "approved"].includes(leave.status)) {
                 refundLeaveBalance(leave.status === "approved");
                 await user.save();
+            } else if (isWfh && leave.status === "approved") {
+                await revertWfhAttendanceForLeave();
             }
 
             leave.status = "rejected";
@@ -1054,7 +1156,9 @@ export const updateLeaveStatus = async (req, res) => {
 
             return res.status(200).json({
                 success: true,
-                message: "Leave request rejected and days refunded to employee.",
+                message: isWfh
+                    ? "Work From Home request rejected."
+                    : "Leave request rejected and days refunded to employee.",
                 leave
             });
         }
@@ -1073,8 +1177,12 @@ export const updateLeaveStatus = async (req, res) => {
                 leave.remarks = cleanRemarks || leave.remarks || "";
 
                 if (leave.status !== "approved") {
-                    finalizeApprovalBalance();
-                    await user.save();
+                    if (isWfh) {
+                        await assignWfhAttendanceForLeave();
+                    } else {
+                        finalizeApprovalBalance();
+                        await user.save();
+                    }
                 }
 
                 leave.status = "approved";
@@ -1090,7 +1198,9 @@ export const updateLeaveStatus = async (req, res) => {
 
                 return res.status(200).json({
                     success: true,
-                    message: "Leave request fully approved by Global Admin.",
+                    message: isWfh
+                        ? "Work From Home request approved and assigned to employee."
+                        : "Leave request fully approved by Global Admin.",
                     leave
                 });
             } else {
@@ -1116,7 +1226,9 @@ export const updateLeaveStatus = async (req, res) => {
 
                 return res.status(200).json({
                     success: true,
-                    message: "Leave approved by Manager. Waiting for final Global Admin approval.",
+                    message: isWfh
+                        ? "Work From Home approved by Manager. Waiting for final Global Admin approval."
+                        : "Leave approved by Manager. Waiting for final Global Admin approval.",
                     leave
                 });
             }

@@ -165,6 +165,7 @@ export const computeWeeklyData = async (weekBaseDate = new Date(), departmentFil
         }).lean(),
         Leave.find({
             status: { $in: ["approved", "manager_approved"] },
+            leaveType: { $ne: "wfh" },
             startDate: { $lte: friday },
             endDate: { $gte: monday }
         }).populate("employeeId", "employeeId fullName firstName lastName department designation role email").lean(),
@@ -599,9 +600,10 @@ export const computeMonthlyData = async (year, month, departmentFilter = "") => 
         endDate: { $gte: firstDay }
     }).populate("employeeId", "employeeId fullName firstName lastName department designation role email").lean();
 
-    // Query all approved leaves for the month for late arrivals exclusion
+    // Query all approved leaves for the month for late arrivals exclusion (excluding WFH)
     const monthlyLeavesDocs = await Leave.find({
         status: { $in: ["approved", "manager_approved"] },
+        leaveType: { $ne: "wfh" },
         startDate: { $lte: lastDay },
         endDate: { $gte: firstDay }
     }).lean();

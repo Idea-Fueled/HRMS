@@ -691,6 +691,12 @@ const WfhRequestModal = ({ isOpen, onClose, onSubmitSuccess }) => {
 
     if (!isOpen) return null;
 
+    const userRole = (user?.role || user?.userRole || "").toLowerCase();
+    const userEmail = (user?.email || "").toLowerCase();
+    const isGlobalAdmin = userRole === "global_admin" || userRole === "admin" || userRole === "management" ||
+        ["rishabhloomba860@gmail.com", "esha@ideafueled.com", "prashant.kumar@ideafueled.com", "prashant@ideafueled.com", "puneet@ideafueled.com"].includes(userEmail);
+    const minWfhDate = isGlobalAdmin ? undefined : new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+
     const handleSubmit = async (e) => {
         e.preventDefault();
         if (!fromDate || !toDate) {
@@ -701,24 +707,26 @@ const WfhRequestModal = ({ isOpen, onClose, onSubmitSuccess }) => {
             toast.error("To date must be after or equal to From date.");
             return;
         }
+        if (!isGlobalAdmin && minWfhDate && fromDate < minWfhDate) {
+            toast.error("You cannot apply for Work From Home on a past date. Only Global Admins can apply for past dates.");
+            return;
+        }
 
         setSubmitting(true);
         try {
             const employeeId = user?._id || user?.id;
-            const res = await clockIn(
+            const res = await applyLeave({
                 employeeId,
-                "Work From Home",
-                note || "Work From Home Request",
-                "",
-                {
-                    fromDate,
-                    toDate,
-                    notifyEmployees: selectedEmployees.map(e => e._id || e.id)
-                }
-            );
+                leaveType: "wfh",
+                startDate: fromDate,
+                endDate: toDate,
+                totalDays: daysCount,
+                reason: (note || "").trim() || "Work From Home Request",
+                notifyEmployees: selectedEmployees.map(e => e._id || e.id).filter(Boolean)
+            });
             if (res.data?.success) {
-                toast.success("Work From Home request submitted successfully!");
-                if (onSubmitSuccess) onSubmitSuccess(res.data.attendance);
+                toast.success(res.data?.message || "Work From Home request submitted for approval!");
+                if (typeof onSubmitSuccess === "function") onSubmitSuccess(res.data.leave);
                 onClose();
                 setFromDate("");
                 setToDate("");
@@ -729,7 +737,7 @@ const WfhRequestModal = ({ isOpen, onClose, onSubmitSuccess }) => {
             }
         } catch (err) {
             console.error("WFH request error:", err);
-            toast.error("Failed to submit Work From Home request.");
+            toast.error(err.response?.data?.message || "Failed to submit Work From Home request.");
         } finally {
             setSubmitting(false);
         }
@@ -754,6 +762,12 @@ const WfhRequestModal = ({ isOpen, onClose, onSubmitSuccess }) => {
 
                     {/* Content Form */}
                     <form id="wfh-form" onSubmit={handleSubmit} className="p-6 space-y-6 text-left overflow-y-auto">
+
+                        {/* Approval Notice Banner */}
+                        <div className="flex items-start gap-2.5 p-3 bg-indigo-50/80 border border-indigo-200 rounded-xl text-indigo-800 text-[11.5px] font-semibold">
+                            <Info className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
+                            <span>Work From Home requests require Manager &amp; Global Admin approval. WFH will be assigned once approved.</span>
+                        </div>
                         
                         {/* Dates Box */}
                         <div className="border border-slate-200 rounded-xl p-4 bg-white shadow-2xs">
@@ -763,6 +777,7 @@ const WfhRequestModal = ({ isOpen, onClose, onSubmitSuccess }) => {
                                     <input
                                         type="date"
                                         value={fromDate}
+                                        min={minWfhDate}
                                         onChange={(e) => setFromDate(e.target.value)}
                                         className="w-full text-[11px] font-bold text-slate-800 bg-slate-50 border border-slate-200 px-2 py-1.5 rounded-lg outline-none cursor-pointer"
                                     />
@@ -777,6 +792,7 @@ const WfhRequestModal = ({ isOpen, onClose, onSubmitSuccess }) => {
                                     <input
                                         type="date"
                                         value={toDate}
+                                        min={fromDate || minWfhDate}
                                         onChange={(e) => setToDate(e.target.value)}
                                         className="w-full text-[11px] font-bold text-slate-800 bg-slate-50 border border-slate-200 px-2 py-1.5 rounded-lg outline-none cursor-pointer"
                                     />
@@ -1232,6 +1248,7 @@ const PendingLeaveRequestsCard = ({
 
     const formatLeaveType = (type) => {
         switch (type) {
+            case "wfh": return "Work From Home";
             case "casual_leave": return "Casual Leave";
             case "sick_leave": return "Sick Leave";
             case "earned_leave": return "Earned Leave";
@@ -1899,6 +1916,7 @@ const LeaveHistorySection = ({
 
     const formatLeaveType = (type) => {
         switch (type) {
+            case "wfh": return "Work From Home";
             case "casual_leave": return "Casual Leave";
             case "sick_leave": return "Sick Leave";
             case "earned_leave": return "Earned Leave";
@@ -2026,6 +2044,7 @@ const LeaveHistorySection = ({
                                 className="appearance-none bg-[#F8FAFC] border border-gray-200 text-gray-700 text-[12px] font-bold py-1.5 pl-3 pr-8 rounded-[8px] focus:outline-none focus:border-[#2D79C7] cursor-pointer"
                             >
                                 <option>All Leave Types</option>
+                                <option>Work From Home</option>
                                 <option>Casual Leave</option>
                                 <option>Earned Leave</option>
                                 <option>Sick Leave</option>
@@ -2432,7 +2451,7 @@ const LeaveTab = ({
         <div className="space-y-8 text-left select-none">
             {/* Top: Pending Leave Requests */}
             <PendingLeaveRequestsCard
-                pendingRequests={filteredPeriodLeaves.filter(l => l.status?.toLowerCase() === "pending")}
+                pendingRequests={filteredPeriodLeaves.filter(l => ["pending", "manager_approved"].includes(l.status?.toLowerCase()))}
                 loading={loadingHistory}
                 onRequestLeave={onRequestLeave}
                 selectedLeavePeriod={selectedLeavePeriod}
@@ -2577,15 +2596,19 @@ const ApplyLeaveModal = ({ isOpen, onClose, onSubmitSuccess, initialLeaveType = 
 
     const getMinStartDate = () => {
         if (isGlobalAdmin) return undefined;
+        const todayIstStr = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+        const [ty, tm, td] = todayIstStr.split("-").map(Number);
+        const d = new Date(Date.UTC(ty, tm - 1, td));
         if (leaveType === "earned_leave") {
-            const d = new Date();
-            d.setDate(d.getDate() + 7);
-            const year = d.getFullYear();
-            const month = String(d.getMonth() + 1).padStart(2, "0");
-            const day = String(d.getDate()).padStart(2, "0");
-            return `${year}-${month}-${day}`;
+            d.setUTCDate(d.getUTCDate() + 10);
+        } else if (leaveType === "casual_leave") {
+            d.setUTCDate(d.getUTCDate() + 1);
         }
-        return undefined;
+        // Sick Leave, Partial Leave, Comp Off, Unpaid Leave -> min is today (same day allowed, past blocked for non-admins)
+        const year = d.getUTCFullYear();
+        const month = String(d.getUTCMonth() + 1).padStart(2, "0");
+        const day = String(d.getUTCDate()).padStart(2, "0");
+        return `${year}-${month}-${day}`;
     };
 
     const handleLeaveTypeChange = (val) => {
@@ -2594,13 +2617,11 @@ const ApplyLeaveModal = ({ isOpen, onClose, onSubmitSuccess, initialLeaveType = 
             return;
         }
         if (val === "earned_leave" && !isGlobalAdmin && startDate) {
-            const today = new Date();
-            today.setHours(0, 0, 0, 0);
-            const [y, m, d] = String(startDate).split("-").map(Number);
-            const reqStart = new Date(y, m - 1, d);
-            reqStart.setHours(0, 0, 0, 0);
-            const advanceDays = Math.round((reqStart.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-            if (advanceDays < 7) {
+            const todayIstStr = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+            const [ty, tm, td] = todayIstStr.split("-").map(Number);
+            const [sy, sm, sd] = String(startDate).split("T")[0].split("-").map(Number);
+            const advanceDays = Math.round((Date.UTC(sy, sm - 1, sd) - Date.UTC(ty, tm - 1, td)) / (1000 * 60 * 60 * 24));
+            if (advanceDays < 10) {
                 setStartDate("");
                 setEndDate("");
             }
@@ -2662,8 +2683,8 @@ const ApplyLeaveModal = ({ isOpen, onClose, onSubmitSuccess, initialLeaveType = 
                 toast.error("You cannot apply for leave on a past date. Only Global Admins can apply leaves for past dates.");
                 return;
             }
-            if (leaveType === "earned_leave" && advanceDays < 7) {
-                toast.error("Earned Leave must be applied at least 7 days in advance.");
+            if (leaveType === "earned_leave" && advanceDays < 10) {
+                toast.error("Earned Leave must be applied at least 10 days in advance.");
                 return;
             }
             if (leaveType === "casual_leave" && advanceDays < 1) {
@@ -2679,10 +2700,12 @@ const ApplyLeaveModal = ({ isOpen, onClose, onSubmitSuccess, initialLeaveType = 
         else if (leaveType === "comp_off") leaveKey = "compOff";
 
         if (leaveKey) {
-            const avail = leaveSummary?.leaveBalance?.[leaveKey]?.available ?? leaveSummary?.leaveBalance?.[leaveKey]?.total ?? 0;
-            if (avail < duration) {
+            const rawAvail = leaveSummary?.leaveBalance?.[leaveKey]?.available ?? leaveSummary?.leaveBalance?.[leaveKey]?.total ?? 0;
+            const avail = Number(rawAvail);
+            const reqDays = Number(duration);
+            if (!Number.isFinite(avail) || avail + 1e-9 < reqDays) {
                 const label = leaveType.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
-                toast.error(`Insufficient ${label} balance. You only have ${avail} day(s) available.`);
+                toast.error(`Insufficient ${label} balance. You only have ${Number.isFinite(avail) ? avail : 0} day(s) available.`);
                 return;
             }
         }
@@ -2698,8 +2721,8 @@ const ApplyLeaveModal = ({ isOpen, onClose, onSubmitSuccess, initialLeaveType = 
             return;
         }
 
-        // Check overlapping leave from leaveHistory
-        if (leaveHistory && leaveHistory.length > 0 && startDate) {
+        // Check overlapping leave from leaveHistory (Normal employees only; Global Admins can apply multiple leaves on the same day)
+        if (!isGlobalAdmin && leaveHistory && leaveHistory.length > 0 && startDate) {
             const startParts = String(startDate).split("T")[0].split("-").map(Number);
             const reqStart = new Date(startParts[0], startParts[1] - 1, startParts[2], 0, 0, 0, 0);
 
@@ -2715,8 +2738,10 @@ const ApplyLeaveModal = ({ isOpen, onClose, onSubmitSuccess, initialLeaveType = 
             });
 
             if (existingOverlap) {
-                const exType = (existingOverlap.leaveType || "").replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
-                toast.error(`A ${exType} application already exists on this date. Multiple leaves on the same day are not allowed.`);
+                const exType = existingOverlap.leaveType === "wfh"
+                    ? "Work From Home"
+                    : (existingOverlap.leaveType || "").replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+                toast.error(`A ${exType} application already exists on this date. Multiple requests on the same day are not allowed.`);
                 return;
             }
         }
@@ -2759,8 +2784,12 @@ const ApplyLeaveModal = ({ isOpen, onClose, onSubmitSuccess, initialLeaveType = 
 
             if (res.data?.success) {
                 toast.success(res.data?.message || "Leave requested successfully!");
-                onSubmitSuccess();
-                onClose();
+                if (typeof onSubmitSuccess === "function") {
+                    onSubmitSuccess();
+                }
+                if (typeof onClose === "function") {
+                    onClose();
+                }
                 // Reset inputs
                 setStartDate("");
                 setEndDate("");
@@ -2831,11 +2860,27 @@ const ApplyLeaveModal = ({ isOpen, onClose, onSubmitSuccess, initialLeaveType = 
                         </div>
                     )}
 
+                    {/* Available Balance Info Badge for Casual / Sick / Earned */}
+                    {["casual_leave", "sick_leave", "earned_leave"].includes(leaveType) && (
+                        <div className="flex items-center justify-between p-2.5 bg-slate-50 border border-slate-200 rounded-[10px]">
+                            <span className="text-xs font-bold text-slate-700">
+                                Available {leaveType.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase())} Balance
+                            </span>
+                            <span className="text-[12px] font-mono font-extrabold text-[#2D79C7] bg-blue-50 border border-blue-100 px-2.5 py-0.5 rounded-full">
+                                {Number(
+                                    leaveSummary?.leaveBalance?.[
+                                        leaveType === "casual_leave" ? "casual" : leaveType === "sick_leave" ? "sick" : "earned"
+                                    ]?.available ?? 0
+                                )} Day(s)
+                            </span>
+                        </div>
+                    )}
+
                     {/* Earned Leave Info Badge when selected */}
                     {leaveType === "earned_leave" && (
                         <div className="flex items-center gap-2 p-2.5 bg-blue-50/80 border border-blue-200 rounded-[10px] text-[#1F5EA8] text-xs font-semibold">
                             <Info className="w-4 h-4 text-[#2D79C7] shrink-0" />
-                            <span>Earned leave must be applied at least 7 days in advance.</span>
+                            <span>Earned leave must be applied at least 10 days in advance.</span>
                         </div>
                     )}
 
@@ -2864,6 +2909,7 @@ const ApplyLeaveModal = ({ isOpen, onClose, onSubmitSuccess, initialLeaveType = 
                                 <input
                                     type="date"
                                     value={startDate}
+                                    min={getMinStartDate()}
                                     onChange={(e) => setStartDate(e.target.value)}
                                     className="w-full bg-[#F8FAFC] border border-gray-200 text-gray-700 text-[12px] font-medium py-2 px-3 rounded-[8px] focus:outline-none focus:border-[#2D79C7] cursor-pointer"
                                 />
@@ -4202,10 +4248,10 @@ const AttendanceLogsAndRequestsHub = ({ todayAttendance }) => {
             }
         });
 
-        // Index leaves by IST date key YYYY-MM-DD (exclude rejected & cancelled leaves)
+        // Index leaves by IST date key YYYY-MM-DD (exclude rejected, cancelled, and WFH requests)
         (leavesList || []).forEach(l => {
             const st = String(l?.status || "").toLowerCase();
-            if (!l || st === "rejected" || st === "cancelled" || !l.startDate) return;
+            if (!l || l.leaveType === "wfh" || st === "rejected" || st === "cancelled" || !l.startDate) return;
             const s = new Date(l.startDate);
             const e = new Date(l.endDate || l.startDate);
             let curr = new Date(s);
@@ -5391,7 +5437,10 @@ const Me = () => {
             <WfhRequestModal
                 isOpen={isWfhModalOpen}
                 onClose={() => setIsWfhModalOpen(false)}
-                onSubmitSuccess={fetchTodayAttendance}
+                onSubmitSuccess={() => {
+                    fetchLeaveData();
+                    fetchTodayAttendance();
+                }}
             />
         </div>
     );
