@@ -566,7 +566,6 @@ export const Documents = () => {
                                     <div className="flex justify-between items-center gap-2">
                                         <div className="text-[9.5px] text-gray-400 font-bold flex flex-col gap-0.5 min-w-0">
                                             <span className="truncate">Uploaded by {doc.uploadedBy?.fullName || "System"}</span>
-                                            <span>{doc.createdAt ? new Date(doc.createdAt).toLocaleDateString() : "—"}</span>
                                         </div>
 
                                         <div className="flex items-center gap-1.5 shrink-0">
