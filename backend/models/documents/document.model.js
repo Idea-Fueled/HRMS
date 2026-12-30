@@ -46,7 +46,7 @@ const documentSchema = new mongoose.Schema(
         },
         companyEntity: {
             type: String,
-            enum: ["Idea Fueled", "Idea Fueled LLP"],
+            enum: ["Idea Fueled", "Idea Fueled LLP", "Both"],
             default: "Idea Fueled"
         }
     },

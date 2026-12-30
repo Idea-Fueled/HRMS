@@ -39,13 +39,23 @@ export const getAllDocuments = async (req, res) => {
             query.type = "company";
         }
 
-        // 2. Extra filter criteria
+        // 2. Extra filter criteria & Entity-Based Visibility
         if (category) {
             query.category = category;
         }
 
-        if (companyEntity) {
-            query.companyEntity = companyEntity;
+        if (userRole === "global_admin" || userRole === "hr") {
+            if (companyEntity) {
+                if (companyEntity === "Both") {
+                    query.companyEntity = "Both";
+                } else {
+                    query.companyEntity = { $in: [companyEntity, "Both"] };
+                }
+            }
+        } else {
+            const currentUser = userId ? await User.findById(userId).select("companyEntity").lean() : null;
+            const userEntity = currentUser?.companyEntity || "Idea Fueled";
+            query.companyEntity = { $in: [userEntity, "Both"] };
         }
 
         if (search) {

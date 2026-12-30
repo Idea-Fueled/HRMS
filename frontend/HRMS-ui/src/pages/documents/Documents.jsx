@@ -432,6 +432,7 @@ export const Documents = () => {
                             <option value="">All Entities</option>
                             <option value="Idea Fueled">Idea Fueled</option>
                             <option value="Idea Fueled LLP">Idea Fueled LLP</option>
+                            <option value="Both">Both</option>
                         </select>
                         <ChevronDown className="w-3.5 h-3.5 text-gray-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     </div>
@@ -508,13 +509,15 @@ export const Documents = () => {
                                             <span className="text-[10px] font-black text-[#2D79C7] bg-blue-50 border border-blue-100/50 px-2.5 py-0.5 rounded-full uppercase tracking-wider">
                                                 {doc.category}
                                             </span>
-                                            <span className={`text-[9.5px] font-black px-2 py-0.5 rounded-full border ${
-                                                entityName === "Idea Fueled LLP"
-                                                    ? "bg-purple-50 text-purple-700 border-purple-100"
-                                                    : "bg-slate-50 text-slate-700 border-slate-200"
-                                            }`}>
-                                                {entityName}
-                                            </span>
+                                            {entityName !== "Both" && (
+                                                <span className={`text-[9.5px] font-black px-2 py-0.5 rounded-full border ${
+                                                    entityName === "Idea Fueled LLP"
+                                                        ? "bg-purple-50 text-purple-700 border-purple-100"
+                                                        : "bg-slate-50 text-slate-700 border-slate-200"
+                                                }`}>
+                                                    {entityName}
+                                                </span>
+                                            )}
                                         </div>
                                         <span className="text-[9px] text-slate-400 font-bold">
                                             {doc.fileSize || "Link"}
@@ -544,10 +547,12 @@ export const Documents = () => {
                                         </div>
                                     </div>
 
-                                    {/* Description */}
-                                    <p className="text-gray-500 text-[11.5px] font-semibold leading-relaxed break-all line-clamp-2">
-                                        {doc.description || "No description provided."}
-                                    </p>
+                                    {/* Description (only when provided) */}
+                                    {doc.description && doc.description.trim() && (
+                                        <p className="text-gray-500 text-[11.5px] font-semibold leading-relaxed break-all line-clamp-2">
+                                            {doc.description}
+                                        </p>
+                                    )}
                                 </div>
 
                                 <div className="mt-5 space-y-4 pt-3.5 border-t border-slate-100">
@@ -562,11 +567,8 @@ export const Documents = () => {
                                         </div>
                                     )}
 
-                                    {/* Bottom Meta & Actions */}
-                                    <div className="flex justify-between items-center gap-2">
-                                        <div className="text-[9.5px] text-gray-400 font-bold flex flex-col gap-0.5 min-w-0">
-                                            <span className="truncate">Uploaded by {doc.uploadedBy?.fullName || "System"}</span>
-                                        </div>
+                                    {/* Bottom Actions */}
+                                    <div className="flex justify-end items-center gap-2">
 
                                         <div className="flex items-center gap-1.5 shrink-0">
                                             <button
@@ -694,6 +696,7 @@ export const Documents = () => {
                                     >
                                         <option value="Idea Fueled">Idea Fueled</option>
                                         <option value="Idea Fueled LLP">Idea Fueled LLP</option>
+                                        <option value="Both">Both</option>
                                     </select>
                                     <ChevronDown className="w-3.5 h-3.5 text-gray-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                                 </div>
