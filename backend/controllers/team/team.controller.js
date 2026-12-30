@@ -573,7 +573,7 @@ export const getTeamLeaves = async (req, res) => {
                 endDate: l.endDate,
                 partialTiming: l.partialTiming || (l.partialMinutes ? `${l.partialMinutes} mins` : ""),
                 totalDays: days,
-                duration: `${days} Day${days !== 1 ? 's' : ''}`,
+                duration: l.leaveType === "partial_leave" || Number(days) === 0.25 ? "2 Hours" : `${days} Day${days !== 1 ? 's' : ''}`,
                 status: formattedStatus,
                 rawStatus: rawSt,
                 reason: l.reason || "No reason specified",
@@ -838,7 +838,7 @@ export const sendLeaveDecisionNotification = async ({ leave, applicant, actorId,
                             </tr>
                             <tr>
                                 <td style="padding: 6px 0; color: #64748B; font-weight: 600;">Duration:</td>
-                                <td style="padding: 6px 0; color: #1E293B; font-weight: 700;">${daysCount} Day(s)${isPartial ? " (2 Hours)" : ""}</td>
+                                <td style="padding: 6px 0; color: #1E293B; font-weight: 700;">${isPartial ? "2 Hours" : `${daysCount} Day(s)`}</td>
                             </tr>
                             <tr>
                                 <td style="padding: 6px 0; color: #64748B; font-weight: 600;">Action Taken By:</td>

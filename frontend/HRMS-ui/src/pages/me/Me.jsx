@@ -1273,7 +1273,8 @@ const PendingLeaveRequestsCard = ({
         return `${startFormatted} - ${endFormatted}`;
     };
 
-    const calculateDays = (startStr, endStr, totalDays) => {
+    const calculateDays = (startStr, endStr, totalDays, leaveType) => {
+        if (leaveType === "partial_leave" || Number(totalDays) === 0.25) return "2 Hours";
         if (totalDays) return `${totalDays} Day${totalDays !== 1 ? 's' : ''}`;
         if (!startStr || !endStr) return "--";
         const start = new Date(startStr);
@@ -1317,7 +1318,7 @@ const PendingLeaveRequestsCard = ({
                                                 {formatLeaveType(req.leaveType)}
                                             </span>
                                             <span className="text-[9px] font-bold bg-amber-50 text-amber-700 border border-amber-100 px-1.5 py-0.5 rounded-[4px]">
-                                                {calculateDays(req.startDate, req.endDate, req.totalDays)}
+                                                {calculateDays(req.startDate, req.endDate, req.totalDays, req.leaveType)}
                                             </span>
                                         </div>
                                         <p className="text-gray-500 text-[11px] font-bold mt-0.5 font-mono">
@@ -2281,7 +2282,7 @@ const LeaveHistorySection = ({
                                 </div>
                                 <div className="p-3 bg-gray-50 rounded-xl border border-gray-100">
                                     <span className="text-gray-400 font-bold block uppercase text-[10px] tracking-wider mb-1">Duration</span>
-                                    <span className="font-bold text-gray-800 text-[13px]">{viewDetailsRow.totalDays || 1} Day(s)</span>
+                                    <span className="font-bold text-gray-800 text-[13px]">{viewDetailsRow.leaveType === "partial_leave" || Number(viewDetailsRow.totalDays) === 0.25 ? "2 Hours" : `${viewDetailsRow.totalDays || 1} Day(s)`}</span>
                                 </div>
                             </div>
 
@@ -2342,7 +2343,7 @@ const LeaveHistorySection = ({
                                 <span className="font-bold text-gray-800">Leave Type:</span> {formatLeaveType(cancelConfirmRow.leaveType)}
                             </div>
                             <div className="text-gray-700 font-medium">
-                                <span className="font-bold text-gray-800">Dates:</span> {formatLeaveDates(cancelConfirmRow.startDate, cancelConfirmRow.endDate)} ({cancelConfirmRow.totalDays || 1} Day(s))
+                                <span className="font-bold text-gray-800">Dates:</span> {formatLeaveDates(cancelConfirmRow.startDate, cancelConfirmRow.endDate)} ({cancelConfirmRow.leaveType === "partial_leave" || Number(cancelConfirmRow.totalDays) === 0.25 ? "2 Hours" : `${cancelConfirmRow.totalDays || 1} Day(s)`})
                             </div>
                         </div>
 
@@ -3002,7 +3003,7 @@ const ApplyLeaveModal = ({ isOpen, onClose, onSubmitSuccess, initialLeaveType = 
                                 <input
                                     type="text"
                                     readOnly
-                                    value={duration > 0 ? `${duration} Day${duration !== 1 ? 's' : ''}` : "Select valid dates"}
+                                    value={isPartial ? "2 Hours" : duration > 0 ? `${duration} Day${duration !== 1 ? 's' : ''}` : "Select valid dates"}
                                     className="w-full bg-[#F3F4F6] border border-gray-200 text-gray-700 text-[12px] font-extrabold py-2 px-3 rounded-[8px] outline-none"
                                 />
                             </div>

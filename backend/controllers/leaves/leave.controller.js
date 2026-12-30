@@ -399,7 +399,7 @@ export const applyLeave = async (req, res) => {
                                 </tr>
                                 <tr>
                                     <td style="padding: 6px 0; color: #64748B; font-weight: 600;">Duration:</td>
-                                    <td style="padding: 6px 0; color: #1E293B; font-weight: 700;">${days} Day(s)${isPartial ? ' (2 Hours Fixed)' : ''}</td>
+                                    <td style="padding: 6px 0; color: #1E293B; font-weight: 700;">${isPartial ? "2 Hours" : `${days} Day(s)`}</td>
                                 </tr>
                                 <tr>
                                     <td style="padding: 6px 0; color: #64748B; font-weight: 600; vertical-align: top;">${isWfh ? 'Work Plan / Note:' : 'Reason:'}</td>

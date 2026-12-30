@@ -570,7 +570,7 @@ export default function Approvals() {
 
                                             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-slate-100 text-slate-800 border border-slate-200">
                                                 <Clock className="w-3 h-3 text-slate-400" />
-                                                <span>{req.duration || `${req.totalDays} Day(s)`}</span>
+                                                <span>{req.leaveType === "partial_leave" || Number(req.totalDays) === 0.25 ? "2 Hours" : (req.duration || `${req.totalDays} Day(s)`)}</span>
                                             </span>
                                         </div>
 
@@ -748,7 +748,7 @@ export default function Approvals() {
                         </div>
 
                         <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 leading-relaxed font-medium">
-                            ⚠️ <span className="font-bold">Refund Notice:</span> Cancelling this leave will immediately refund <strong>{cancelModalData.totalDays || 1} day(s)</strong> back to {cancelModalData.name}'s leave balance.
+                            ⚠️ <span className="font-bold">Refund Notice:</span> Cancelling this leave will immediately refund <strong>{cancelModalData.leaveType === "partial_leave" || Number(cancelModalData.totalDays) === 0.25 ? "2 Hours" : `${cancelModalData.totalDays || 1} day(s)`}</strong> back to {cancelModalData.name}'s leave balance.
                         </div>
 
                         <div>
